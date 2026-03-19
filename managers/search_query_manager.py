@@ -9,12 +9,8 @@ from azure.search.documents.knowledgebases.models import (
     KnowledgeBaseMessage,
     KnowledgeBaseMessageTextContent,
     KnowledgeBaseRetrievalRequest,
-    KnowledgeRetrievalMediumReasoningEffort,
-    KnowledgeRetrievalOutputMode,
     SearchIndexKnowledgeSourceParams,
 )
-
-from services.search_setup import _REASONING_EFFORT_MAP
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +31,6 @@ def query_knowledge_base(question: str) -> dict:
         knowledge_base_name=knowledge_base_name,
         credential=_credential,
     )
-    
-    reasoning_effort_str = os.environ.get("REASONING_EFFORT", "medium").lower()
-    reasoning_effort = _REASONING_EFFORT_MAP.get(
-        reasoning_effort_str, KnowledgeRetrievalMediumReasoningEffort
-    )
-    
 
     req = KnowledgeBaseRetrievalRequest(
         messages=[
@@ -57,9 +47,7 @@ def query_knowledge_base(question: str) -> dict:
                 always_query_source=True,
             )
         ],
-        output_mode=KnowledgeRetrievalOutputMode.ANSWER_SYNTHESIS,
         include_activity=True,
-        reasoning_effort=reasoning_effort,
     )
 
     result = client.retrieve(retrieval_request=req)
