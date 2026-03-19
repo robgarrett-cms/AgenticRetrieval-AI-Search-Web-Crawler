@@ -1,0 +1,11 @@
+azure-functions==1.24.0
+azure-storage-blob==12.28.0
+azure-identity==1.25.3
+pydantic==2.12.5
+httpx==0.28.1
+markdownify==1.2.2
+beautifulsoup4==4.14.3
+azure-search-documents>=11.6.0b13
+openai
+tiktoken
+pytest==9.0.2

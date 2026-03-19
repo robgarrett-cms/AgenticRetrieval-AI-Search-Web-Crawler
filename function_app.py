@@ -1,0 +1,118 @@
+import json
+import logging
+import time
+
+# Suppress verbose Azure SDK HTTP logs
+logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(logging.WARNING)
+logging.getLogger("azure.storage").setLevel(logging.WARNING)
+logging.getLogger("azure.identity").setLevel(logging.WARNING)
+logging.getLogger("azure.search").setLevel(logging.WARNING)
+
+import azure.functions as func
+
+from managers.search_indexing_manager import process_markdown_to_index
+from managers.search_query_manager import query_knowledge_base
+from managers.url_processing_manager import process_url_file
+from models.search_models import QueryRequest
+
+app = func.FunctionApp()
+logger = logging.getLogger(__name__)
+
+
+@app.function_name("UrlToMarkdown")
+@app.blob_trigger(
+    arg_name="myblob",
+    path="%INPUT_CONTAINER_NAME%/{name}",
+    connection="AzureWebJobsStorage",
+    source="EventGrid",
+)
+def url_to_markdown(myblob: func.InputStream) -> None:
+    """Trigger: .txt file in input container → delegate to URL processing manager."""
+    blob_name = myblob.name or ""
+    source_blob_name = blob_name.split("/")[-1] if "/" in blob_name else blob_name
+
+    logger.info("UrlToMarkdown triggered", extra={"source_blob_name": source_blob_name})
+
+    if not source_blob_name.lower().endswith(".txt"):
+        logger.warning("Skipping non-.txt file", extra={"source_blob_name": source_blob_name})
+        return
+
+    content = myblob.read().decode("utf-8", errors="replace")
+    process_url_file(content, source_blob_name)
+
+
+@app.function_name("MarkdownToSearchIndex")
+@app.blob_trigger(
+    arg_name="myblob",
+    path="%OUTPUT_CONTAINER_NAME%/{name}",
+    connection="AzureWebJobsStorage",
+    source="EventGrid",
+)
+def markdown_to_search_index(myblob: func.InputStream) -> None:
+    """Trigger: .md file in output container → delegate to search indexing manager."""
+    blob_name = myblob.name or ""
+    source_file_name = blob_name.split("/")[-1] if "/" in blob_name else blob_name
+
+    logger.info("MarkdownToSearchIndex triggered", extra={"source_file_name": source_file_name})
+
+    if not source_file_name.lower().endswith(".md"):
+        logger.warning("Skipping non-.md file", extra={"source_file_name": source_file_name})
+        return
+
+    content = myblob.read().decode("utf-8", errors="replace")
+    process_markdown_to_index(content, source_file_name)
+
+
+@app.function_name("SearchQuery")
+@app.route(route="search", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def search_query(req: func.HttpRequest) -> func.HttpResponse:
+    """HTTP POST /api/search — accept a question, return a grounded answer via Agentic Retrieval."""
+    start_time = time.time()
+
+    # Parse and validate request body using Pydantic model
+    try:
+        body = req.get_json()
+    except ValueError:
+        return func.HttpResponse(
+            json.dumps({"error": "Request body must be valid JSON with a 'question' field."}),
+            status_code=400,
+            mimetype="application/json",
+        )
+
+    try:
+        query_request = QueryRequest.model_validate(body)
+    except Exception as exc:
+        return func.HttpResponse(
+            json.dumps({"error": str(exc)}),
+            status_code=400,
+            mimetype="application/json",
+        )
+
+    logger.info("SearchQuery received", extra={"question_length": len(query_request.question)})
+
+    # Query the knowledge base
+    try:
+        result = query_knowledge_base(query_request.question)
+    except Exception as exc:
+        response_time = round(time.time() - start_time, 2)
+        logger.error(
+            "SearchQuery failed",
+            extra={"question_length": len(query_request.question), "error": str(exc), "response_time_seconds": response_time},
+        )
+        return func.HttpResponse(
+            json.dumps({"error": "Search service is temporarily unavailable. Please try again later."}),
+            status_code=503,
+            mimetype="application/json",
+        )
+
+    response_time = round(time.time() - start_time, 2)
+    logger.info(
+        "SearchQuery complete",
+        extra={"question_length": len(query_request.question), "has_answer": bool(result.get("answer")), "response_time_seconds": response_time},
+    )
+
+    return func.HttpResponse(
+        json.dumps(result, default=str),
+        status_code=200,
+        mimetype="application/json",
+    )
