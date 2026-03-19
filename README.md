@@ -39,6 +39,8 @@ Three Azure Functions (Python 3.11, V2 programming model) forming an end-to-end 
 ## Architecture
 
 * [Architecture — Agentic Retrieval with Event-Driven Flow](docs/architecture.md)
+  
+![alt text](ReferenceArchitecture.svg)
 
 ## How To run and deploy
 * [Local Development and Azure Deployment Guide](docs/local-development-and-deployment.md)
