@@ -4,6 +4,7 @@ import logging
 import time
 
 from models import IndexingResult
+from services.blob_service import read_blob_metadata
 from services.chunking_service import chunk_markdown
 from services.embedding_service import generate_embeddings
 from services.enrichment_service import enrich_document
@@ -24,7 +25,7 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
         logger.warning("Empty markdown file — nothing to index", extra={"source_file_name": source_file_name})
         return None
 
-    source_url = source_file_name.removesuffix(".md")
+    source_url = read_blob_metadata(source_file_name)["source_url"]
 
     # Generate document-level enrichments (summary + keywords + summary embedding)
     try:
@@ -87,6 +88,7 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
         "Indexing complete",
         extra={
             "source_file_name": indexing_result.source_file_name,
+            "source_url": source_url,
             "total_chunks": indexing_result.total_chunks,
             "indexed_count": indexing_result.indexed_count,
             "failed_count": indexing_result.failed_count,

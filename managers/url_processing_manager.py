@@ -45,7 +45,7 @@ def process_url_file(content: str, source_blob_name: str) -> ProcessingResult:
             html = fetch_url(url_str)
             markdown_content, page_title = convert_html_to_markdown(html)
             output_blob_name = url_to_blob_name(url_str)
-            write_markdown_blob(output_blob_name, markdown_content)
+            write_markdown_blob(output_blob_name, markdown_content, source_url=url_str)
 
             result = MarkdownResult(
                 source_url=url_entry.url,
