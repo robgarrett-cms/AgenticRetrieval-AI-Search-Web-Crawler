@@ -1,5 +1,23 @@
 # AgenticRetrieval-AI-Search-Web-Crawler
 
+An event-driven, serverless pipeline that **crawls web pages from a list of URLs**, converts them to **markdown**, enriches them with **GPT-generated summaries and keywords**, indexes them into **Azure AI Search** with vector embeddings, and exposes them through an **Agentic Retrieval** HTTP endpoint — enabling natural language Q&A with grounded, citation-backed answers over any web content.
+
+> **Disclaimer**: This project is a **proof-of-concept / learning exercise** and is **not intended for production use**. It is provided as-is without warranty. Use at your own risk. See the [LICENSE](LICENSE) file for terms.
+
+## Table of Contents
+
+- [AgenticRetrieval-AI-Search-Web-Crawler](#agenticretrieval-ai-search-web-crawler)
+  - [Table of Contents](#table-of-contents)
+  - [Overview](#overview)
+  - [Features](#features)
+  - [Architecture](#architecture)
+  - [How To run and deploy](#how-to-run-and-deploy)
+  - [Project Structure](#project-structure)
+  - [Configuration](#configuration)
+  - [License](#license)
+
+## Overview
+
 Three Azure Functions (Python 3.11, V2 programming model) forming an end-to-end pipeline:
 
 1. **UrlToMarkdown** — Triggered when a `.txt` file with URLs is uploaded. Fetches each URL, converts HTML to markdown, stores `.md` files in the output container.
@@ -18,34 +36,14 @@ Three Azure Functions (Python 3.11, V2 programming model) forming an end-to-end 
 - **Pydantic models** — structured, validated input/output
 - **VS Code F5 debugging** — launch config included
 
-## Quick Start
+## Architecture
 
-1. **Prerequisites**: Python 3.11, [Azure Functions Core Tools v4](https://learn.microsoft.com/en-us/azure/azure-functions/functions-run-local), Azure Storage Account with `url-input` and `markdown-output` containers, Azure AI Search service, Azure OpenAI service
+* [Architecture — Agentic Retrieval with Event-Driven Flow](docs/architecture.md)
 
-2. **Setup**:
-   ```bash
-   python -m venv .venv
-   .venv\Scripts\activate        # Windows
-   pip install -r requirements.txt
-   cp local.settings.sample.json local.settings.json
-   # Edit local.settings.json with your service endpoints
-   ```
+## How To run and deploy
+* [Local Development and Azure Deployment Guide](docs/local-development-and-deployment.md)
 
-3. **Run locally**:
-   ```bash
-   func host start
-   ```
-
-4. **Debug in VS Code**: Press **F5** to attach the debugger.
-
-5. **Test the pipeline**: Upload a `.txt` file with URLs → markdown files are created → search resources are auto-created if missing → documents are indexed into AI Search.
-
-6. **Query the index**:
-   ```bash
-   curl -X POST http://localhost:7071/api/search \
-     -H "Content-Type: application/json" \
-     -d '{"question": "What does this content cover?"}'
-   ```
+ 
 
 ## Project Structure
 
@@ -95,3 +93,8 @@ Three Azure Functions (Python 3.11, V2 programming model) forming an end-to-end 
 | `CHUNK_OVERLAP_TOKENS` | No | `50` | Token overlap between chunks |
 
 See [quickstart](specs/001-url-markdown-parser/quickstart.md) for detailed setup.
+
+
+## License
+
+This project is licensed under the terms of the [MIT License](LICENSE).
