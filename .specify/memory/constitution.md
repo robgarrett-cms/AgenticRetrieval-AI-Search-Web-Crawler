@@ -1,59 +1,175 @@
+<!--
+Sync Impact Report:
+- Version change: 2.0.0 → 2.1.0 (MINOR — new sections added, no principles removed)
+- Modified principles:
+  - "I. Event-Driven Blob Processing" → "I. Event-Driven Processing" (broadened to include queue triggers)
+- Added sections:
+  - "VIII. Resilience & Rate-Limit Protection" (new principle)
+  - "IX. Thread-Safety & Concurrency" (new principle)
+  - "X. Client Caching" (new principle)
+  - Technology stack entries: azure-storage-queue, tenacity, tiktoken
+  - Project structure updated (4 functions, url-processing queue)
+- Removed sections: None
+- Templates requiring updates:
+  - plan-template.md: ✅ No changes needed (Constitution Check is dynamic)
+  - spec-template.md: ✅ No changes needed (generic template)
+  - tasks-template.md: ✅ No changes needed (generic template)
+- Follow-up TODOs: None
+-->
+
 # AgenticRetrieval-AI-Search-Web-Crawler Constitution
 
 ## Core Principles
 
-### I. Event-Driven Blob Processing
-Azure Functions triggered by Event Grid events when blobs are created in Azure Blob Storage; function receives the blob from the event payload and delegates to a manager for processing; each function is a thin entry point — trigger binding + delegation only.
+### I. Event-Driven Processing
+Azure Functions triggered by events — Event Grid blob triggers for file
+processing, Storage Queue triggers for fan-out workloads. Each function
+is a thin entry point: trigger binding + delegation to a manager only.
+No business logic in `function_app.py`. Functions MUST delegate all
+orchestration to the `managers/` layer.
 
 ### II. Python V2 Programming Model
-Use the Python V2 programming model for Azure Functions (`azure-functions` SDK); decorators-based function definitions in `function_app.py`; Python 3.10+ required.
+Use the Python V2 programming model for Azure Functions
+(`azure-functions` SDK); decorators-based function definitions in
+`function_app.py`; Python 3.11+ required.
 
 ### III. Managed Identity & Secure Configuration
-Use Managed Identity for authenticating to Azure services (no connection strings in code); store all configuration (account names, endpoints) in application settings / environment variables; no secrets committed to source control.
+Use Managed Identity (`DefaultAzureCredential`) for authenticating to
+all Azure services — no API keys or connection strings in application
+code. Store all configuration (account names, endpoints, queue names)
+in application settings / environment variables. No secrets committed
+to source control.
 
 ### IV. Minimal Dependencies
-Keep `requirements.txt` lean; only add packages that are directly required by the feature; no unnecessary abstractions or frameworks.
+Keep `requirements.txt` lean; only add packages that are directly
+required by the feature. Every new dependency MUST be justified by a
+functional requirement. No unnecessary abstractions or frameworks.
 
 ### V. Logging & Observability
-Use the built-in `logging` module for structured log output; log blob name, size, and processing status on every invocation; Application Insights integration via host-level configuration.
+Use the built-in `logging` module for structured log output with
+`extra` dicts. Log blob name, URL, processing time, and outcome on
+every invocation. Retry attempts MUST be logged via `before_sleep`
+callbacks. Application Insights integration via host-level
+configuration.
 
 ### VI. SOLID Principles
-- **Single Responsibility**: Each class/module has one reason to change. `function_app.py` only defines triggers and delegates to managers. Managers orchestrate workflows. Services perform atomic operations.
-- **Open/Closed**: Extend functionality by adding new managers/services, not by modifying existing ones.
-- **Liskov Substitution**: Services expose consistent interfaces; callers don't depend on implementation details.
-- **Interface Segregation**: Keep service interfaces focused — one function per atomic operation.
-- **Dependency Inversion**: Managers depend on service abstractions (function signatures), not on concrete SDK clients directly.
+- **Single Responsibility**: Each class/module has one reason to
+  change. `function_app.py` only defines triggers and delegates to
+  managers. Managers orchestrate workflows. Services perform atomic
+  operations.
+- **Open/Closed**: Extend functionality by adding new
+  managers/services, not by modifying existing ones.
+- **Liskov Substitution**: Services expose consistent interfaces;
+  callers do not depend on implementation details.
+- **Interface Segregation**: Keep service interfaces focused — one
+  function per atomic operation.
+- **Dependency Inversion**: Managers depend on service abstractions
+  (function signatures), not on concrete SDK clients directly.
 
 ### VII. DRY (Don't Repeat Yourself)
-No duplicated logic across files. Shared operations (blob reading, logging patterns, error handling) live in services. Orchestration logic lives in managers. `function_app.py` never contains business logic.
+No duplicated logic across files. Shared operations (blob
+reading/writing, queue enqueueing, logging patterns, error handling)
+live in services. Orchestration logic lives in managers.
+`function_app.py` never contains business logic. Retry patterns MUST
+be consistent across all services that call external APIs.
+
+### VIII. Resilience & Rate-Limit Protection
+All calls to external APIs (Azure OpenAI, Azure AI Search) MUST use
+retry with exponential backoff for transient errors (429, 5xx,
+timeout). Use `tenacity` library for retry decorators. Concurrency
+MUST be controlled via `host.json` settings
+(`maxDegreeOfParallelism` for blob triggers, `batchSize` for queue
+triggers) to stay within API rate limits. Batch sizes for API calls
+MUST respect per-request limits (e.g., embedding batch size, document
+push payload size).
+
+### IX. Thread-Safety & Concurrency
+Module-level mutable state shared across concurrent invocations MUST
+be protected by `threading.Lock`. Use double-checked locking for
+expensive one-time initialization (check flag → acquire lock → check
+flag again → proceed). Exception handlers MUST only catch specific
+expected exceptions (e.g., `ResourceNotFoundError`), never broad
+`except Exception` that swallows transient errors.
+
+### X. Client Caching
+Azure SDK clients (`BlobServiceClient`, `SearchIndexClient`,
+`AzureOpenAI`) MUST be instantiated once at module level and reused
+across invocations within the same process. Per-invocation client
+creation is a violation — it wastes cold-start latency and memory.
+All cached clients MUST be thread-safe (verified by SDK
+documentation).
 
 ## Technology Stack
 
 - **Runtime**: Python 3.11+
 - **Azure Functions Core Tools**: v4
-- **Trigger**: Event Grid Blob Trigger (`BLOB_CREATED` event type)
-- **Storage SDK**: `azure-storage-blob` (to read blob contents)
-- **Search SDK**: `azure-search-documents` (to index and query)
-- **OpenAI SDK**: `openai` (for embeddings via Azure OpenAI)
-- **Auth**: `azure-identity` (DefaultAzureCredential / Managed Identity)
+- **Triggers**: Event Grid Blob Trigger, Storage Queue Trigger
+- **Storage SDK**: `azure-storage-blob` (blob read/write),
+  `azure-storage-queue` (queue fan-out)
+- **Search SDK**: `azure-search-documents` (index and query)
+- **OpenAI SDK**: `openai` (embeddings and GPT via Azure OpenAI)
+- **Auth**: `azure-identity` (DefaultAzureCredential / Managed
+  Identity)
+- **Retry**: `tenacity` (exponential backoff for transient API
+  errors)
+- **Tokenization**: `tiktoken` (token-based content truncation)
+- **Validation**: `pydantic` (input/output models)
+- **HTTP**: `httpx` (URL fetching with streaming and size guards)
 
 ## Project Structure
 
 ```
-├── function_app.py          # Thin entry points — trigger bindings + delegation to managers
-├── host.json                # Azure Functions host configuration
+├── function_app.py          # Thin entry points (4 functions):
+│                            #   UrlToMarkdown (blob trigger)
+│                            #   ProcessSingleUrl (queue trigger)
+│                            #   MarkdownToSearchIndex (blob trigger)
+│                            #   SearchQuery (HTTP trigger)
+├── host.json                # Concurrency controls + extension config
 ├── local.settings.json      # Local dev settings (git-ignored)
 ├── requirements.txt         # Python dependencies
-├── managers/                # Orchestration layer — one manager per workflow
-│   ├── url_processing_manager.py    # URL→Markdown workflow
-│   ├── search_indexing_manager.py   # Markdown→Search Index workflow
-│   └── search_query_manager.py     # Agentic Retrieval query workflow
-├── services/                # Atomic operations — one responsibility per service
+├── managers/                # Orchestration layer
+│   ├── url_processing_manager.py    # URL fan-out + single-URL processing
+│   ├── search_indexing_manager.py   # Markdown→Search Index (with retry)
+│   └── search_query_manager.py      # Agentic Retrieval query
+├── services/                # Atomic operations (one responsibility each)
+│   ├── blob_service.py      # Blob read/write + queue enqueue
+│   ├── embedding_service.py # Batched embeddings with retry
+│   ├── enrichment_service.py# GPT enrichment with retry
+│   ├── search_indexer.py    # Batched document push with retry
+│   ├── search_setup.py      # Thread-safe resource provisioning
+│   └── ...                  # (url_parser, web_crawler, etc.)
 ├── models/                  # Pydantic data models
-└── tests/                   # Unit tests
+└── prompts/                 # LLM prompt constants
 ```
 
 ## Governance
-This constitution defines the architectural principles. All changes must maintain the layered architecture: `function_app.py` (triggers) → `managers/` (orchestration) → `services/` (atomic ops) → `models/` (data). Business logic in `function_app.py` is a violation.
 
-**Version**: 2.0.0 | **Ratified**: 2026-03-18 | **Last Amended**: 2026-03-18
+This constitution defines the architectural principles for the
+AgenticRetrieval-AI-Search-Web-Crawler project. All changes MUST
+maintain the layered architecture:
+
+`function_app.py` (triggers) → `managers/` (orchestration) →
+`services/` (atomic ops) → `models/` (data)
+
+Business logic in `function_app.py` is a violation. Broad exception
+swallowing (e.g., `except Exception` where only
+`ResourceNotFoundError` is expected) is a violation. Per-invocation
+SDK client creation is a violation.
+
+### Amendment Procedure
+
+1. Propose amendment via PR with rationale.
+2. Verify all existing code complies with the amended principle.
+3. Update version following semver:
+   - MAJOR: Principle removal or backward-incompatible redefinition.
+   - MINOR: New principle added or existing principle materially
+     expanded.
+   - PATCH: Wording clarifications, typo fixes, non-semantic
+     refinements.
+
+### Compliance Review
+
+Every feature plan MUST include a Constitution Check table verifying
+compliance with all principles before implementation proceeds.
+
+**Version**: 2.1.0 | **Ratified**: 2026-03-18 | **Last Amended**: 2026-03-20

@@ -3,6 +3,9 @@
 import logging
 import time
 
+from azure.core.exceptions import HttpResponseError
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
 from models import IndexingResult
 from services.blob_service import read_blob_metadata
 from services.chunking_service import chunk_markdown
@@ -12,6 +15,17 @@ from services.search_indexer import generate_document_id, push_documents
 from services.search_setup import ensure_search_resources
 
 logger = logging.getLogger(__name__)
+
+
+@retry(
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=1, min=1, max=10),
+    retry=retry_if_exception_type(HttpResponseError),
+    before_sleep=lambda rs: logger.warning("ensure_search_resources retrying (attempt %d)", rs.attempt_number),
+)
+def _ensure_search_resources_with_retry() -> None:
+    """Wrapper around ensure_search_resources with retry for transient Azure Search errors."""
+    ensure_search_resources()
 
 
 def process_markdown_to_index(content: str, source_file_name: str) -> IndexingResult | None:
@@ -54,8 +68,8 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
         )
         return None
 
-    # Ensure search resources exist
-    ensure_search_resources()
+    # Ensure search resources exist (thread-safe, with retry for transient errors)
+    _ensure_search_resources_with_retry()
 
     # Build search documents — attach enrichments to every chunk
     documents = []

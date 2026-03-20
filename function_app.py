@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 import time
@@ -12,7 +13,8 @@ import azure.functions as func
 
 from managers.search_indexing_manager import process_markdown_to_index
 from managers.search_query_manager import query_knowledge_base
-from managers.url_processing_manager import process_url_file
+from managers.url_processing_manager import enqueue_urls, process_single_url
+from models import ProcessingError
 from models.search_models import QueryRequest
 
 app = func.FunctionApp()
@@ -27,7 +29,7 @@ logger = logging.getLogger(__name__)
     source="EventGrid",
 )
 def url_to_markdown(myblob: func.InputStream) -> None:
-    """Trigger: .txt file in input container → delegate to URL processing manager."""
+    """Trigger: .txt file in input container → parse URLs and enqueue for processing."""
     blob_name = myblob.name or ""
     source_blob_name = blob_name.split("/")[-1] if "/" in blob_name else blob_name
 
@@ -38,7 +40,48 @@ def url_to_markdown(myblob: func.InputStream) -> None:
         return
 
     content = myblob.read().decode("utf-8", errors="replace")
-    process_url_file(content, source_blob_name)
+    enqueued = enqueue_urls(content, source_blob_name)
+    logger.info("UrlToMarkdown complete — URLs enqueued", extra={"source_blob_name": source_blob_name, "enqueued_count": enqueued})
+
+
+@app.function_name("ProcessSingleUrl")
+@app.queue_trigger(
+    arg_name="msg",
+    queue_name="%URL_QUEUE_NAME%",
+    connection="AzureWebJobsStorage",
+)
+def process_single_url_trigger(msg: func.QueueMessage) -> None:
+    """Trigger: queue message with a single URL → fetch, convert, store as markdown blob."""
+    start_time = time.time()
+
+    raw_body = msg.get_body().decode("utf-8")
+    try:
+        decoded = base64.b64decode(raw_body).decode("utf-8")
+        payload = json.loads(decoded)
+    except Exception:
+        payload = json.loads(raw_body)
+
+    url_str = payload["url"]
+    source_blob_name = payload.get("source_blob_name", "unknown")
+
+    logger.info("ProcessSingleUrl triggered", extra={"url": url_str, "source_blob_name": source_blob_name})
+
+    result = process_single_url(url_str, source_blob_name)
+
+    processing_time = round(time.time() - start_time, 2)
+    if isinstance(result, ProcessingError):
+        # Let the Functions runtime handle retry via dequeue count.
+        # Raise so the message stays in the queue for retry.
+        logger.error(
+            "ProcessSingleUrl failed",
+            extra={"url": url_str, "error_type": result.error_type, "error_message": result.error_message, "processing_time_seconds": processing_time},
+        )
+        raise RuntimeError(f"URL processing failed: {result.error_message}")
+
+    logger.info(
+        "ProcessSingleUrl complete",
+        extra={"url": url_str, "output_blob_name": result.output_blob_name, "processing_time_seconds": processing_time},
+    )
 
 
 @app.function_name("MarkdownToSearchIndex")

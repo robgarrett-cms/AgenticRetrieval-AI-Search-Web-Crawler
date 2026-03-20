@@ -57,6 +57,7 @@ Edit `local.settings.json` with your Azure resource details:
     "STORAGE_ACCOUNT_NAME": "<your-storage-account>",
     "INPUT_CONTAINER_NAME": "url-input",
     "OUTPUT_CONTAINER_NAME": "markdown-output",
+    "URL_QUEUE_NAME": "url-processing",
     "URL_FETCH_TIMEOUT_SECONDS": "30",
     "MAX_CONTENT_SIZE_BYTES": "5242880",
     "USER_AGENT": "AgenticRetrieval-WebCrawler/1.0",
@@ -104,11 +105,12 @@ az search service update \
 func host start
 ```
 
-You should see three functions registered:
+You should see four functions registered:
 
 ```text
 Functions:
     UrlToMarkdown: blobTrigger
+    ProcessSingleUrl: queueTrigger
     MarkdownToSearchIndex: blobTrigger
     SearchQuery: [POST] http://localhost:7071/api/search
 ```
@@ -172,7 +174,7 @@ Create two subscriptions on your storage account:
      --auth-mode login
    ```
 
-3. Watch the function app console — `UrlToMarkdown` triggers, then `MarkdownToSearchIndex` triggers automatically
+3. Watch the function app console — `UrlToMarkdown` triggers and enqueues URLs, then `ProcessSingleUrl` processes each URL individually, then `MarkdownToSearchIndex` triggers automatically for each `.md` file
 
 4. Query the index:
 
@@ -231,6 +233,12 @@ az role assignment create \
   --role "Storage Blob Data Contributor" \
   --scope "/subscriptions/$SUB_ID/resourceGroups/$RG/providers/Microsoft.Storage/storageAccounts/<storage>"
 
+# Storage Queue Data Contributor
+az role assignment create \
+  --assignee $PRINCIPAL_ID \
+  --role "Storage Queue Data Contributor" \
+  --scope "/subscriptions/$SUB_ID/resourceGroups/$RG/providers/Microsoft.Storage/storageAccounts/<storage>"
+
 # Search Index Data Contributor
 az role assignment create \
   --assignee $PRINCIPAL_ID \
@@ -260,6 +268,7 @@ az functionapp config appsettings set \
     STORAGE_ACCOUNT_NAME=<storage> \
     INPUT_CONTAINER_NAME=url-input \
     OUTPUT_CONTAINER_NAME=markdown-output \
+    URL_QUEUE_NAME=url-processing \
     SEARCH_ENDPOINT=https://<search>.search.windows.net \
     SEARCH_INDEX_NAME=web-content-index \
     KNOWLEDGE_SOURCE_NAME=web-content-source \
