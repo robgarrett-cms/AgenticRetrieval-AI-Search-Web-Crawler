@@ -55,7 +55,7 @@ resource openAiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
 // AI Foundry project (child of the AIServices account)
 // BCP081 expected: projects type may lack full validation — deployment still works
 #disable-next-line BCP081
-resource foundryProject 'Microsoft.CognitiveServices/accounts/projects@2024-10-01' = {
+resource foundryProject 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   parent: openAiAccount
   name: projectName
   location: location
