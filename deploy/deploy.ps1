@@ -263,14 +263,48 @@ Write-Host "       Publishing via func azure functionapp publish..." -Foreground
 Push-Location (Join-Path $PSScriptRoot '..')
 # Set Python version explicitly to work around func 4.8.0 version detection crash
 $env:FUNCTIONS_CORE_TOOLS_PYTHON_VERSION = '3.11'
-func azure functionapp publish $funcAppName --build remote --python
+$publishAttempt = 0
+$publishSuccess = $false
+while ($publishAttempt -lt 3 -and -not $publishSuccess) {
+    $publishAttempt++
+    Write-Host "       Publish attempt $publishAttempt/3..." -ForegroundColor Gray
+    func azure functionapp publish $funcAppName --build remote --python 2>&1 | ForEach-Object { Write-Host "       $_" -ForegroundColor DarkGray }
+    if ($LASTEXITCODE -eq 0) {
+        $publishSuccess = $true
+    } else {
+        Write-Host "       Publish attempt $publishAttempt failed. Waiting 30s before retry..." -ForegroundColor Yellow
+        Start-Sleep -Seconds 30
+    }
+}
 Pop-Location
+if (-not $publishSuccess) {
+    Write-Error "Code deployment failed after 3 attempts."
+    exit 1
+}
 Write-Host "       + Code deployed ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
 
-# --- Step 5: Wait for system keys ---
+# --- Step 5: Wait for functions to be loaded + get system keys ---
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host ""
-Write-Host "[5/6] System Keys" -ForegroundColor Yellow
+Write-Host "[5/6] Waiting for Functions to Load" -ForegroundColor Yellow
+
+# Wait for functions to appear in the function list
+$funcWait = 0
+while ($funcWait -lt 180) {
+    $funcList = az functionapp function list --name $funcAppName --resource-group $ResourceGroup --query "[].name" -o tsv 2>$null
+    if ($funcList) {
+        $funcCount = ($funcList -split "`n" | Where-Object {$_}).Count
+        if ($funcCount -gt 0) {
+            Write-Host "       + $funcCount functions loaded" -ForegroundColor Green
+            break
+        }
+    }
+    Start-Sleep -Seconds 10
+    $funcWait += 10
+    Write-Host "       Waiting for functions to load... ($funcWait/180 s)" -ForegroundColor Gray
+}
+
+# Now get the blob extension key
 $maxWait = 120
 $waited = 0
 $blobKey = $null
