@@ -47,7 +47,7 @@ param(
     [Parameter(Mandatory)][string]$ResourceGroup,
     [Parameter(Mandatory)][string]$Location,
     [string]$ProjectName = 'webcrawler',
-    [string]$SearchSku = 'standard2',
+    [string]$SearchSku = 'standard',
     [string]$OpenAiSku = 'S0',
     [int]$EmbeddingCapacity = 120,
     [int]$GptCapacity = 80,
