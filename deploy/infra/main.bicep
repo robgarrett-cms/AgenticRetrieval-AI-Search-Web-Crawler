@@ -45,7 +45,9 @@ param hostingPlanSku string = 'FC1'
 // Resource naming (per research.md R8)
 // ---------------------------------------------------------------------------
 var suffix = uniqueString(resourceGroup().id)
-var storageAccountName = toLower('st${projectName}${take(suffix, 4)}')
+// Storage account names: 3-24 chars, lowercase alphanumeric only (no hyphens)
+var cleanProjectName = replace(projectName, '-', '')
+var storageAccountName = toLower('st${take(cleanProjectName, 16)}${take(suffix, 4)}')
 var functionAppName = 'func-${projectName}'
 var appServicePlanName = 'asp-${projectName}'
 var searchServiceName = 'srch-${projectName}'
