@@ -130,11 +130,13 @@ Write-Host "[2/6] Registering Event Grid provider..." -ForegroundColor Yellow
 az provider register --namespace Microsoft.EventGrid --wait 2>$null
 Write-Host "  Event Grid provider registered."
 
+$bicepFile = Join-Path $PSScriptRoot 'infra/main.bicep'
+
 # --- Step 3: Deploy Bicep infrastructure ---
 Write-Host "[3/6] Deploying Bicep infrastructure..." -ForegroundColor Yellow
 $deployOutput = az deployment group create `
     --resource-group $ResourceGroup `
-    --template-file infra/main.bicep `
+    --template-file $bicepFile `
     --parameters `
         location=$Location `
         projectName=$ProjectName `
@@ -145,9 +147,19 @@ $deployOutput = az deployment group create `
         hostingPlanSku=$HostingPlanSku `
     --output json | ConvertFrom-Json
 
+if (-not $deployOutput -or -not $deployOutput.properties) {
+    Write-Error "Bicep deployment failed. Check the errors above."
+    exit 1
+}
+
 $funcAppName = $deployOutput.properties.outputs.functionAppName.value
 $funcAppUrl = $deployOutput.properties.outputs.functionAppUrl.value
 $storageAccountName = $deployOutput.properties.outputs.storageAccountName.value
+
+if (-not $funcAppName) {
+    Write-Error "Deployment succeeded but Function App name is empty. Check Bicep outputs."
+    exit 1
+}
 
 Write-Host "  Infrastructure deployed."
 Write-Host "  Function App  : $funcAppName"
