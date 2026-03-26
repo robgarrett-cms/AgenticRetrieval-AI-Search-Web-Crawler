@@ -88,7 +88,7 @@
 | Output | Type | Description |
 |--------|------|-------------|
 | `searchServiceId` | `string` | Resource ID (for RBAC scope) |
-| `searchEndpoint` | `string` | `https://{name}.search.windows.net` (commercial) or `.search.windows.us` (GCC) — derived from `searchService.properties.endpoint` in Bicep, never hardcoded |
+| `searchEndpoint` | `string` | `https://{name}.search.windows.net` (commercial + GCC) — derived from `searchService.properties.endpoint` in Bicep, never hardcoded |
 | `searchPrincipalId` | `string` | SAMI principal ID (for RBAC assignments) |
 
 ---
@@ -116,7 +116,7 @@
 | Output | Type | Description |
 |--------|------|-------------|
 | `openAiId` | `string` | Resource ID (for RBAC scope) |
-| `openAiEndpoint` | `string` | `https://{name}.openai.azure.com/` (commercial) or `.openai.azure.us/` (GCC) — derived from `cognitiveServicesAccount.properties.endpoint` in Bicep, never hardcoded |
+| `openAiEndpoint` | `string` | `https://{name}.openai.azure.com/` (commercial + GCC) — derived from `cognitiveServicesAccount.properties.endpoint` in Bicep, never hardcoded |
 
 ---
 

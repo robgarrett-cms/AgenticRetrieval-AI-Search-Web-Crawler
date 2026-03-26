@@ -119,7 +119,7 @@ As a developer, I need the Function App's application settings automatically con
 - **FR-010**: No API keys, connection strings, or secrets MUST appear in application settings for Azure OpenAI, AI Search, or application-level blob/queue operations — only resource names, endpoints, and identity-based references. The exception is `AzureWebJobsStorage` which uses a connection string for the Functions host runtime (identity-based host storage is unreliable).
 - **FR-011**: The deployment MUST be idempotent — re-running the deployment updates resources in place without data loss.
 - **FR-012**: The deployment MUST be executable from a developer's local machine or CI/CD pipeline.
-- **FR-013**: The deployment MUST work in both Azure Commercial and Azure Government (GCC) environments. All endpoints, token scopes, and DNS suffixes MUST be derived from resource properties or parameterized — never hardcoded to a specific cloud.
+- **FR-013**: The deployment MUST work in both Azure Commercial and Azure GCC environments. GCC uses the same commercial endpoints (`.azure.com`, `.core.windows.net`). Storage endpoints and token scopes MUST be parameterized via environment variables for future GCC High support, but defaults MUST be commercial values.
 - **FR-014**: The Function App hosting plan MUST be configurable (Flex Consumption, Consumption, Elastic Premium) to accommodate regions where Flex Consumption is unavailable (e.g., GCC).
 
 ### Key Entities
@@ -152,4 +152,4 @@ As a developer, I need the Function App's application settings automatically con
 - The AI Search service supports knowledge bases / agentic retrieval in the selected region.
 - The Azure OpenAI resource supports gpt-4.1 and text-embedding-3-large deployments in the selected region.
 - Infrastructure-as-Code tooling choice (Bicep, Terraform, or azd) is determined during the planning phase — the spec is tool-agnostic.
-- The deployment must work in both Azure Commercial and Azure Government (GCC). Python code must not hardcode commercial DNS suffixes or token scopes.
+- The deployment must work in Azure Commercial and Azure GCC (which shares commercial infrastructure and endpoints). GCC High / DoD (.us endpoints) support is via parameter overrides but not the primary target.

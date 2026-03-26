@@ -10,7 +10,7 @@
 - Azure Functions Core Tools v4 (`func`)
 - Owner or User Access Administrator role on the target subscription
 - Event Grid resource provider registered (`az provider register --namespace Microsoft.EventGrid`)
-- **For Azure GCC**: Run `az cloud set --name AzureUSGovernment` before `az login`
+- **For Azure GCC**: GCC runs on commercial Azure infrastructure — same endpoints as commercial (`.azure.com`, `.core.windows.net`). No special cloud configuration needed.
 
 ## Supported Regions
 
@@ -27,7 +27,7 @@
 ```
 
 This single script:
-1. Sets Azure CLI cloud (commercial or GCC) if specified
+1. Sets Azure CLI cloud if specified (only needed for GCC High, not GCC)
 2. Creates the resource group (if needed)
 3. Registers Event Grid resource provider
 4. Deploys all Bicep infrastructure (storage, AI Search, Azure OpenAI, Function App, App Insights)
@@ -48,13 +48,11 @@ This single script:
     -SearchSku "standard" `
     -GptCapacity 120
 
-# Azure GCC
+# Azure GCC (same as commercial — GCC runs on commercial infrastructure)
 .\deploy.ps1 `
     -ResourceGroup "rg-my-project" `
     -Location "usgovvirginia" `
-    -ProjectName "myproject" `
-    -CloudName "AzureUSGovernment" `
-    -HostingPlanSku "Y1"
+    -ProjectName "myproject"
 ```
 
 ## Verify Deployment

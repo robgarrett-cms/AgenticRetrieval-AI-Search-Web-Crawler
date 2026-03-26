@@ -118,9 +118,9 @@ Event Grid subscriptions created post-deployment in deploy.ps1 (after code deplo
 | `AOAI_EMBEDDING_MODEL` | Hardcoded | `text-embedding-3-large` |
 | `AOAI_GPT_DEPLOYMENT` | Hardcoded | `gpt-4.1` |
 | `AOAI_GPT_MODEL` | Hardcoded | `gpt-4.1` |
-| `AOAI_TOKEN_SCOPE` | Cloud-dependent | `https://cognitiveservices.azure.com/.default` (commercial) or `https://cognitiveservices.azure.us/.default` (GCC) |
-| `STORAGE_BLOB_ENDPOINT` | Storage Account primary blob endpoint (from Bicep output) | `https://stwebcrawler.blob.core.windows.net` |
-| `STORAGE_QUEUE_ENDPOINT` | Storage Account primary queue endpoint (from Bicep output) | `https://stwebcrawler.queue.core.windows.net` |
+| `AOAI_TOKEN_SCOPE` | Cloud-dependent | `https://cognitiveservices.azure.com/.default` (commercial + GCC). Only override for GCC High: `https://cognitiveservices.azure.us/.default` |
+| `STORAGE_BLOB_ENDPOINT` | Storage Account primary blob endpoint (from Bicep output) | `https://stwebcrawler.blob.core.windows.net` (commercial + GCC) |
+| `STORAGE_QUEUE_ENDPOINT` | Storage Account primary queue endpoint (from Bicep output) | `https://stwebcrawler.queue.core.windows.net` (commercial + GCC) |
 | `CHUNK_MAX_TOKENS` | Hardcoded | `512` |
 | `CHUNK_OVERLAP_TOKENS` | Hardcoded | `50` |
 | `REASONING_EFFORT` | Hardcoded | `medium` |
