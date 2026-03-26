@@ -152,7 +152,7 @@ $deployJob = Start-Job -ScriptBlock {
 # Poll deployment operations for live per-resource status
 $seen = @{}
 $deployRunning = $true
-Start-Sleep -Seconds 10  # Give ARM a moment to register the deployment
+Start-Sleep -Seconds 20  # Give ARM time to register the deployment
 
 while ($deployRunning) {
     # Check if job finished
@@ -160,12 +160,21 @@ while ($deployRunning) {
         $deployRunning = $false
     }
 
-    # Poll operations
-    $ops = az deployment operation group list `
-        --resource-group $ResourceGroup `
-        --name $deploymentName `
-        --query "[?properties.targetResource.resourceName != null].{resource:properties.targetResource.resourceName, type:properties.targetResource.resourceType, status:properties.provisioningState, duration:properties.duration}" `
-        --output json 2>$null | ConvertFrom-Json
+    # Poll operations (suppress errors — deployment may not be registered yet)
+    try {
+        $opsJson = az deployment operation group list `
+            --resource-group $ResourceGroup `
+            --name $deploymentName `
+            --query "[?properties.targetResource.resourceName != null].{resource:properties.targetResource.resourceName, type:properties.targetResource.resourceType, status:properties.provisioningState, duration:properties.duration}" `
+            --output json 2>$null
+        if ($LASTEXITCODE -eq 0 -and $opsJson) {
+            $ops = $opsJson | ConvertFrom-Json
+        } else {
+            $ops = $null
+        }
+    } catch {
+        $ops = $null
+    }
 
     if ($ops) {
         foreach ($op in $ops) {
