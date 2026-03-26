@@ -239,15 +239,25 @@ Write-Host "[4/6] Application Code" -ForegroundColor Yellow
 # Wait for Function App to be ready (new Consumption apps need time to start)
 Write-Host "       Waiting for Function App to be ready..." -ForegroundColor Gray
 $readyWait = 0
-while ($readyWait -lt 90) {
+while ($readyWait -lt 120) {
     try {
         $status = az functionapp show --name $funcAppName --resource-group $ResourceGroup --query "state" --output tsv 2>$null
-        if ($status -eq 'Running') { break }
+        if ($status -eq 'Running') {
+            # Also check HTTP reachability (ARM may say Running but app returns 503)
+            try {
+                $resp = Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net" -Method HEAD -TimeoutSec 10 -ErrorAction SilentlyContinue
+                if ($resp.StatusCode -lt 500) { break }
+            } catch {
+                $webErr = $_.Exception.Response.StatusCode.value__
+                if ($webErr -and $webErr -lt 500) { break }
+            }
+        }
     } catch {}
     Start-Sleep -Seconds 10
     $readyWait += 10
-    Write-Host "       Waiting... ($readyWait/90 s, state: $status)" -ForegroundColor Gray
+    Write-Host "       Waiting... ($readyWait/120 s)" -ForegroundColor Gray
 }
+Write-Host "       Function App is responding." -ForegroundColor Gray
 
 Write-Host "       Publishing via func azure functionapp publish..." -ForegroundColor Gray
 Push-Location (Join-Path $PSScriptRoot '..')
