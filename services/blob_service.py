@@ -1,18 +1,25 @@
+import base64
+import json
 import logging
 import os
 
 from azure.identity import DefaultAzureCredential
 from azure.storage.blob import BlobClient, BlobServiceClient, ContentSettings
+from azure.storage.queue import QueueClient
 
 logger = logging.getLogger(__name__)
 
 _credential = DefaultAzureCredential()
+_blob_service_client: BlobServiceClient | None = None
 
 
 def _get_blob_service_client() -> BlobServiceClient:
-    account_name = os.environ["STORAGE_ACCOUNT_NAME"]
-    account_url = f"https://{account_name}.blob.core.windows.net"
-    return BlobServiceClient(account_url, credential=_credential)
+    global _blob_service_client
+    if _blob_service_client is None:
+        account_name = os.environ["STORAGE_ACCOUNT_NAME"]
+        account_url = f"https://{account_name}.blob.core.windows.net"
+        _blob_service_client = BlobServiceClient(account_url, credential=_credential)
+    return _blob_service_client
 
 
 def read_input_blob(blob_url: str) -> str:
@@ -62,3 +69,31 @@ def read_blob_metadata(blob_name: str) -> dict[str, str]:
         extra={"blob_name": blob_name, "metadata_keys": list(metadata.keys())},
     )
     return metadata
+
+
+def enqueue_url_messages(messages: list[dict]) -> int:
+    """Send URL messages to the processing queue.
+
+    Each message dict must have: url, source_blob_name, line_number.
+    Messages are JSON-serialized, then base64-encoded per the queue-message contract.
+
+    Returns the number of messages enqueued.
+    """
+    account_name = os.environ["STORAGE_ACCOUNT_NAME"]
+    queue_name = os.environ.get("URL_QUEUE_NAME", "url-processing")
+    account_url = f"https://{account_name}.queue.core.windows.net"
+
+    queue_client = QueueClient(account_url, queue_name, credential=_credential)
+    queue_client.create_queue()  # idempotent — no-op if already exists
+
+    enqueued = 0
+    for msg in messages:
+        encoded = base64.b64encode(json.dumps(msg).encode("utf-8")).decode("ascii")
+        queue_client.send_message(encoded)
+        enqueued += 1
+
+    logger.info(
+        "URL messages enqueued",
+        extra={"enqueued_count": enqueued, "queue_name": queue_name},
+    )
+    return enqueued
