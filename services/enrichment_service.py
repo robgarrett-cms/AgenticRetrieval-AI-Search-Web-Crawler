@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 _credential = DefaultAzureCredential()
 _token_provider = get_bearer_token_provider(
-    _credential, "https://cognitiveservices.azure.com/.default"
+    _credential,
+    os.environ.get("AOAI_TOKEN_SCOPE", "https://cognitiveservices.azure.com/.default"),
 )
 _client: AzureOpenAI | None = None
 

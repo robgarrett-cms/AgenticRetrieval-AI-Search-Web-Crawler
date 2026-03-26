@@ -1,0 +1,140 @@
+# Quickstart: Azure Deployment — Infrastructure, Identity & Code
+
+**Feature**: 009-azure-deploy-infra
+**Date**: 2026-03-25
+
+## Prerequisites
+
+- Azure CLI installed and logged in (`az login`)
+- Bicep CLI (bundled with Azure CLI >= 2.20)
+- Azure Functions Core Tools v4 (`func`)
+- Owner or User Access Administrator role on the target subscription
+- Event Grid resource provider registered (`az provider register --namespace Microsoft.EventGrid`)
+- **For Azure GCC**: Run `az cloud set --name AzureUSGovernment` before `az login`
+
+## Supported Regions
+
+- **Commercial**: `eastus2`, `westus2`, `eastus` (most services available)
+- **Azure GCC**: `usgovvirginia` (most feature-complete GCC region)
+- Before deploying, verify model availability: `az cognitiveservices account list-models --location <region> --kind OpenAI`
+- Flex Consumption plan may not be available in GCC — use `-HostingPlanSku Y1` for Consumption fallback
+
+## Deploy (One Command)
+
+```powershell
+# From the repository root:
+.\deploy.ps1 -ResourceGroup "rg-webcrawler" -Location "eastus2"
+```
+
+This single script:
+1. Sets Azure CLI cloud (commercial or GCC) if specified
+2. Creates the resource group (if needed)
+3. Registers Event Grid resource provider
+4. Deploys all Bicep infrastructure (storage, AI Search, Azure OpenAI, Function App, App Insights)
+5. Enables SAMI on Function App, AI Search, Azure OpenAI
+6. Creates 7 RBAC role assignments
+7. Configures all 20+ application settings (including GCC-specific endpoints/scopes)
+8. Deploys the Function App code via `func azure functionapp publish --build remote`
+9. Creates Event Grid subscriptions for blob triggers (post-deploy, after Function App is running)
+
+### Custom Parameters
+
+```powershell
+# Commercial Azure
+.\deploy.ps1 `
+    -ResourceGroup "rg-my-project" `
+    -Location "westus2" `
+    -ProjectName "myproject" `
+    -SearchSku "standard" `
+    -GptCapacity 120
+
+# Azure GCC
+.\deploy.ps1 `
+    -ResourceGroup "rg-my-project" `
+    -Location "usgovvirginia" `
+    -ProjectName "myproject" `
+    -CloudName "AzureUSGovernment" `
+    -HostingPlanSku "Y1"
+```
+
+## Verify Deployment
+
+### Step 1: Check all resources exist
+
+```powershell
+az resource list --resource-group rg-webcrawler --output table
+```
+
+### Step 2: Verify SAMI is enabled
+
+```powershell
+az functionapp identity show --name func-webcrawler --resource-group rg-webcrawler
+az search service show --name srch-webcrawler --resource-group rg-webcrawler --query identity
+```
+
+### Step 3: Verify RBAC assignments
+
+```powershell
+az role assignment list --resource-group rg-webcrawler --output table
+```
+
+### Step 4: Verify Function App functions
+
+```powershell
+az functionapp function list --name func-webcrawler --resource-group rg-webcrawler --output table
+```
+
+Should show: UrlToMarkdown, ProcessSingleUrl, MarkdownToSearchIndex, SearchQuery
+
+### Step 5: Test SearchQuery endpoint
+
+```powershell
+$funcUrl = az functionapp function show --name func-webcrawler --resource-group rg-webcrawler --function-name SearchQuery --query invokeUrlTemplate -o tsv
+$key = az functionapp keys list --name func-webcrawler --resource-group rg-webcrawler --query functionKeys.default -o tsv
+curl -X POST "$funcUrl`?code=$key" -H "Content-Type: application/json" -d '{"question": "test"}'
+```
+
+### Step 6: Test end-to-end pipeline
+
+Upload a `.txt` file to the `url-input` container:
+
+```powershell
+echo "https://example.com" | az storage blob upload --account-name stwebcrawler --container-name url-input --name test-urls.txt --data @- --auth-mode login
+```
+
+Watch for blobs appearing in `markdown-output` container, then query.
+
+## Teardown (Full Purge)
+
+```powershell
+.\infra\teardown.ps1 -ResourceGroup "rg-webcrawler" -ProjectName "webcrawler"
+```
+
+This script:
+1. Deletes the entire resource group (cascading to all resources + RBAC assignments)
+2. Purges the soft-deleted Azure OpenAI (Cognitive Services) resource
+3. Waits for deletion to complete
+4. Verifies the resource group no longer exists
+
+### What Gets Purged
+
+| Item | How |
+|------|-----|
+| All Azure resources | Resource group deletion (cascading) |
+| All RBAC role assignments | Automatically deleted when scope (resource) is deleted |
+| Event Grid system topic | Deleted with the Storage Account |
+| Soft-deleted Azure OpenAI | Explicit `az cognitiveservices account purge` |
+| Resource locks (if any) | Must be removed first before RG can be deleted |
+
+### Manual Cleanup (if teardown fails)
+
+```powershell
+# Force delete resource group
+az group delete --name rg-webcrawler --yes --force-deletion-types Microsoft.CognitiveServices/accounts
+
+# Purge soft-deleted OpenAI manually
+az cognitiveservices account purge --name oai-webcrawler --resource-group rg-webcrawler --location eastus2
+
+# List any orphaned soft-deleted resources
+az cognitiveservices account list-deleted --query "[?name=='oai-webcrawler']"
+```

@@ -13,6 +13,8 @@ Auto-generated from all feature plans. Last updated: 2026-03-25
 - Python 3.11+ + Python `logging` module (stdlib), `azure-functions` SDK (008-structured-logging)
 - N/A (logging is console/stdout only) (008-structured-logging)
 - Python 3.11+ + `rich` (new), Python `logging` module (stdlib), `azure-functions` SDK (008-structured-logging)
+- Bicep (Azure Resource Manager DSL) + Azure CLI (`az`), Bicep CLI (bundled with `az`), Azure Functions Core Tools (`func`) (009-azure-deploy-infra)
+- Azure Blob Storage + Azure Queue Storage (provisioned by Bicep) (009-azure-deploy-infra)
 
 - Python 3.11 + `azure-functions`, `azure-storage-blob`, `azure-identity`, `pydantic`, `httpx`, `markdownify`, `beautifulsoup4` (001-url-markdown-parser)
 
@@ -32,9 +34,9 @@ cd src; pytest; ruff check .
 Python 3.11: Follow standard conventions
 
 ## Recent Changes
+- 009-azure-deploy-infra: Added Bicep (Azure Resource Manager DSL) + Azure CLI (`az`), Bicep CLI (bundled with `az`), Azure Functions Core Tools (`func`)
 - 008-structured-logging: Added Python 3.11+ + `rich` (new), Python `logging` module (stdlib), `azure-functions` SDK
 - 008-structured-logging: Added Python 3.11+ + Python `logging` module (stdlib), `azure-functions` SDK
-- 006-perf-scale-improvements: Added Python 3.11 + `azure-functions`, `azure-storage-blob`, `azure-storage-queue`, `azure-search-documents`, `openai`, `tenacity`, `tiktoken`, `httpx`, `pydantic`
 
 
 <!-- MANUAL ADDITIONS START -->
