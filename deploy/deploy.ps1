@@ -237,9 +237,9 @@ Write-Host ""
 Write-Host "[4/6] Application Code" -ForegroundColor Yellow
 Write-Host "       Publishing via func azure functionapp publish..." -ForegroundColor Gray
 Push-Location (Join-Path $PSScriptRoot '..')
-# Use --no-build to avoid func CLI Python version detection crash (func 4.8.0 bug)
-# Flex Consumption handles remote build via Oryx automatically
-func azure functionapp publish $funcAppName --python --no-build
+# Set Python version explicitly to work around func 4.8.0 version detection crash
+$env:FUNCTIONS_CORE_TOOLS_PYTHON_VERSION = '3.11'
+func azure functionapp publish $funcAppName --build remote --python
 Pop-Location
 Write-Host "       + Code deployed ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
 
