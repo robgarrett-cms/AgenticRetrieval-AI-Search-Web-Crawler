@@ -35,7 +35,7 @@ param accountKind string = 'AIServices'
 @description('AI Foundry project name (created under the account)')
 param projectName string
 
-resource openAiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
+resource openAiAccount 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
   name: openAiAccountName
   location: location
   kind: accountKind
@@ -46,16 +46,14 @@ resource openAiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
     type: 'SystemAssigned'
   }
   properties: {
+    allowProjectManagement: true
     customSubDomainName: openAiAccountName
     disableLocalAuth: false
     publicNetworkAccess: 'Enabled'
-    allowProjectManagement: true
   }
 }
 
 // AI Foundry project (child of the AIServices account)
-// BCP081 expected: projects type may lack full validation — deployment still works
-#disable-next-line BCP081
 resource foundryProject 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
   parent: openAiAccount
   name: projectName
@@ -66,38 +64,41 @@ resource foundryProject 'Microsoft.CognitiveServices/accounts/projects@2025-06-0
   properties: {}
 }
 
-resource embeddingDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
-  parent: openAiAccount
-  name: embeddingDeploymentName
-  sku: {
-    name: 'GlobalStandard'
-    capacity: embeddingCapacity
-  }
-  properties: {
-    model: {
-      format: 'OpenAI'
-      name: embeddingModelName
-      version: '1'
+// Model deployments — serialized via @batchSize(1) to avoid parent ETag conflicts
+// All child writes must be sequential: account → project → deployment[0] → deployment[1]
+@batchSize(1)
+resource modelDeployments 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = [for deployment in [
+    {
+      name: embeddingDeploymentName
+      modelName: embeddingModelName
+      modelVersion: '1'
+      capacity: embeddingCapacity
     }
-  }
-}
-
-resource gptDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {
-  parent: openAiAccount
-  name: gptDeploymentName
-  dependsOn: [embeddingDeployment] // Sequential to avoid throttling
-  sku: {
-    name: 'GlobalStandard'
-    capacity: gptCapacity
-  }
-  properties: {
-    model: {
-      format: 'OpenAI'
-      name: gptModelName
-      version: '2025-04-14'
+    {
+      name: gptDeploymentName
+      modelName: gptModelName
+      modelVersion: '2025-04-14'
+      capacity: gptCapacity
     }
+  ]: {
+    parent: openAiAccount
+    name: deployment.name
+    sku: {
+      name: 'GlobalStandard'
+      capacity: deployment.capacity
+    }
+    properties: {
+      model: {
+        format: 'OpenAI'
+        name: deployment.modelName
+        version: deployment.modelVersion
+      }
+    }
+    dependsOn: [
+      foundryProject // serialize after project to avoid parent ETag conflicts
+    ]
   }
-}
+]
 
 output openAiId string = openAiAccount.id
 // The OpenAI SDK requires the .openai.azure.com endpoint, NOT the
