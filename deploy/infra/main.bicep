@@ -21,7 +21,7 @@ param embeddingDeploymentName string = 'text-embedding-3-large'
 param embeddingModelName string = 'text-embedding-3-large'
 
 @description('Embedding model TPM capacity')
-param embeddingCapacity int = 551
+param embeddingCapacity int = 350
 
 @description('GPT model deployment name')
 param gptDeploymentName string = 'gpt-4.1'
@@ -30,7 +30,7 @@ param gptDeploymentName string = 'gpt-4.1'
 param gptModelName string = 'gpt-4.1'
 
 @description('GPT model TPM capacity')
-param gptCapacity int = 500
+param gptCapacity int = 200
 
 @description('Cognitive Services account kind: OpenAI or AIServices (AI Foundry)')
 param accountKind string = 'AIServices'
