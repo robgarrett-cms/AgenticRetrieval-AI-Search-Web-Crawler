@@ -31,19 +31,28 @@
 .PARAMETER HostingPlanSku
   Function App hosting plan SKU: FC1, Y1, or EP1. Default: FC1.
 
+.PARAMETER WhatIf
+  Run in what-if mode: validates the Bicep template and shows what resources
+  would be created/modified/deleted WITHOUT making any changes. Uses
+  'az deployment group what-if' under the hood.
+
 .EXAMPLE
   .\deploy.ps1 -ResourceGroup rg-webcrawler -Location eastus2
+
+.EXAMPLE
+  .\deploy.ps1 -ResourceGroup rg-webcrawler -Location eastus2 -WhatIf
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ResourceGroup,
     [Parameter(Mandatory)][string]$Location,
     [string]$ProjectName = 'webcrawler',
-    [string]$SearchSku = 'basic',
+    [string]$SearchSku = 'standard2',
     [string]$OpenAiSku = 'S0',
     [int]$EmbeddingCapacity = 120,
     [int]$GptCapacity = 80,
-    [string]$HostingPlanSku = 'FC1'
+    [string]$HostingPlanSku = 'FC1',
+    [switch]$WhatIf
 )
 $ErrorActionPreference = 'Stop'
 
@@ -52,7 +61,64 @@ Write-Host "Resource Group : $ResourceGroup"
 Write-Host "Location       : $Location"
 Write-Host "Project Name   : $ProjectName"
 Write-Host "Hosting Plan   : $HostingPlanSku"
+if ($WhatIf) { Write-Host "Mode           : WHAT-IF (no changes will be made)" -ForegroundColor Magenta }
 Write-Host ""
+
+# ---------------------------------------------------------------------------
+# WHAT-IF MODE: validate deployment without making changes
+# ---------------------------------------------------------------------------
+if ($WhatIf) {
+    Write-Host "[What-If] Validating Bicep template..." -ForegroundColor Magenta
+
+    # Step 1: Ensure RG exists (what-if needs an RG scope)
+    $rgExists = az group exists --name $ResourceGroup --output tsv
+    if ($rgExists -ne 'true') {
+        Write-Host "  Resource group '$ResourceGroup' does not exist. Creating for what-if validation..." -ForegroundColor Yellow
+        az group create --name $ResourceGroup --location $Location --output none
+        $createdRg = $true
+    }
+
+    # Step 2: Run az deployment group what-if
+    Write-Host ""
+    Write-Host "[What-If] Running ARM what-if analysis..." -ForegroundColor Magenta
+    Write-Host "  This shows what resources would be Created / Modified / Deleted." -ForegroundColor Gray
+    Write-Host ""
+
+    az deployment group what-if `
+        --resource-group $ResourceGroup `
+        --template-file (Join-Path $PSScriptRoot 'infra/main.bicep') `
+        --parameters `
+            location=$Location `
+            projectName=$ProjectName `
+            searchSku=$SearchSku `
+            openAiSku=$OpenAiSku `
+            embeddingCapacity=$EmbeddingCapacity `
+            gptCapacity=$GptCapacity `
+            hostingPlanSku=$HostingPlanSku
+
+    $exitCode = $LASTEXITCODE
+
+    # Clean up RG if we created it just for what-if
+    if ($createdRg) {
+        Write-Host ""
+        Write-Host "[What-If] Cleaning up temporary resource group..." -ForegroundColor Yellow
+        az group delete --name $ResourceGroup --yes --no-wait --output none
+    }
+
+    Write-Host ""
+    if ($exitCode -eq 0) {
+        Write-Host "=== What-If Complete: Template is VALID ===" -ForegroundColor Green
+        Write-Host "Re-run without -WhatIf to deploy."
+    } else {
+        Write-Host "=== What-If Complete: Template has ERRORS ===" -ForegroundColor Red
+        Write-Host "Fix the errors above before deploying."
+    }
+    exit $exitCode
+}
+
+# ---------------------------------------------------------------------------
+# DEPLOY MODE
+# ---------------------------------------------------------------------------
 
 # --- Step 1: Create resource group (idempotent) ---
 Write-Host "[1/6] Creating resource group..." -ForegroundColor Yellow
