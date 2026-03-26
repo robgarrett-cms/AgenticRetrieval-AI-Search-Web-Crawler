@@ -14,10 +14,9 @@
 
 ## Supported Regions
 
-- **Commercial**: `eastus2`, `westus2`, `eastus` (most services available)
-- **Azure GCC**: `usgovvirginia` (most feature-complete GCC region)
+- **Commercial + GCC**: `eastus2`, `westus2`, `eastus` (GCC is a compliance boundary on commercial infrastructure — same regions)
 - Before deploying, verify model availability: `az cognitiveservices account list-models --location <region> --kind OpenAI`
-- Flex Consumption plan may not be available in GCC — use `-HostingPlanSku Y1` for Consumption fallback
+- Flex Consumption plan may not be available in all regions — use `-HostingPlanSku Y1` for Consumption fallback
 
 ## Deploy (One Command)
 
@@ -27,9 +26,8 @@
 ```
 
 This single script:
-1. Sets Azure CLI cloud if specified (only needed for GCC High, not GCC)
-2. Creates the resource group (if needed)
-3. Registers Event Grid resource provider
+1. Creates the resource group (if needed)
+2. Registers Event Grid resource provider
 4. Deploys all Bicep infrastructure (storage, AI Search, Azure OpenAI, Function App, App Insights)
 5. Enables SAMI on Function App, AI Search, Azure OpenAI
 6. Creates 7 RBAC role assignments

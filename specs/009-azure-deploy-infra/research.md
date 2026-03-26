@@ -78,8 +78,9 @@
 | `gptModelCapacity` | int | `80` | TPM for GPT model |
 | `embeddingDeploymentName` | string | `text-embedding-3-large` | Embedding deployment name |
 | `gptDeploymentName` | string | `gpt-4.1` | GPT deployment name |
-| `cloudName` | string | `AzureCloud` | Azure CLI cloud (`AzureCloud` or `AzureUSGovernment`) |
-| `hostingPlanSku` | string | `FC1` | Hosting plan SKU: `FC1` (Flex Consumption), `Y1` (Consumption), `EP1` (Elastic Premium) — Flex Consumption may not be available in GCC |
+| `hostingPlanSku` | string | `FC1` | Hosting plan SKU: `FC1` (Flex Consumption), `Y1` (Consumption), `EP1` (Elastic Premium) |
+
+Note: For GCC High only (not GCC), override cloud via `-CloudName AzureUSGovernment` in deploy.ps1.
 
 ## R8: Naming convention
 

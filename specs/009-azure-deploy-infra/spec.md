@@ -93,8 +93,8 @@ As a developer, I need the Function App's application settings automatically con
 - What happens if the Azure OpenAI model deployment (gpt-4.1, text-embedding-3-large) is not available in the selected region?
 - What happens if the subscription quota for the selected SKU/region is exceeded?
 - What happens if Event Grid resource provider is not registered in the subscription?
-- What happens when deploying to Azure Government (GCC) where endpoints use `.us` suffixes instead of `.com`?
-- What happens if Flex Consumption plan is not available in the target GCC region?
+- What happens when deploying to Azure GCC — are all required services (AI Search agentic retrieval, Azure OpenAI gpt-4.1) available in the target GCC region?
+- What happens if Flex Consumption plan is not available in the target region?
 
 ## Requirements *(mandatory)*
 
