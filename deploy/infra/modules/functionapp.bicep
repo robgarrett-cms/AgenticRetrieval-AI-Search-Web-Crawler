@@ -105,14 +105,18 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
     } : null
     siteConfig: {
       linuxFxVersion: isFlexConsumption ? null : 'Python|3.11'
-      appSettings: [
+      appSettings: concat(
+        // FUNCTIONS_WORKER_RUNTIME is NOT allowed for Flex Consumption (runtime set in functionAppConfig)
+        isFlexConsumption ? [] : [
+          {
+            name: 'FUNCTIONS_WORKER_RUNTIME'
+            value: 'python'
+          }
+        ],
+        [
         {
           name: 'AzureWebJobsStorage'
           value: storageConnectionString
-        }
-        {
-          name: 'FUNCTIONS_WORKER_RUNTIME'
-          value: 'python'
         }
         {
           name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'
@@ -206,7 +210,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
           name: 'USER_AGENT'
           value: 'AgenticRetrieval-WebCrawler/1.0'
         }
-      ]
+      ])
     }
   }
 }
