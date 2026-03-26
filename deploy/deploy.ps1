@@ -89,7 +89,7 @@ Write-Host "  Storage       : $storageAccountName"
 
 # --- Step 4: Deploy application code ---
 Write-Host "[4/6] Deploying application code..." -ForegroundColor Yellow
-Push-Location $PSScriptRoot
+Push-Location (Join-Path $PSScriptRoot '..')
 func azure functionapp publish $funcAppName --build remote --python
 Pop-Location
 Write-Host "  Code deployed."
