@@ -235,9 +235,11 @@ Write-Host "         OpenAI       : $($deployOutput.properties.outputs.openAiEnd
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host ""
 Write-Host "[4/6] Application Code" -ForegroundColor Yellow
-Write-Host "       Publishing via func --build remote..." -ForegroundColor Gray
+Write-Host "       Publishing via func azure functionapp publish..." -ForegroundColor Gray
 Push-Location (Join-Path $PSScriptRoot '..')
-func azure functionapp publish $funcAppName --build remote --python
+# Use --no-build to avoid func CLI Python version detection crash (func 4.8.0 bug)
+# Flex Consumption handles remote build via Oryx automatically
+func azure functionapp publish $funcAppName --python --no-build
 Pop-Location
 Write-Host "       + Code deployed ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
 
@@ -245,7 +247,7 @@ Write-Host "       + Code deployed ($($sw.Elapsed.ToString('mm\:ss')))" -Foregro
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host ""
 Write-Host "[5/6] System Keys" -ForegroundColor Yellow
-$maxWait = 60
+$maxWait = 120
 $waited = 0
 $blobKey = $null
 while ($waited -lt $maxWait) {
@@ -261,7 +263,7 @@ while ($waited -lt $maxWait) {
 }
 if (-not $blobKey -or $blobKey -eq 'null') {
     Write-Warning "       Could not retrieve blob extension key after ${maxWait}s."
-    Write-Warning "       Event Grid subscriptions skipped. Re-run after Function App starts."
+    Write-Warning "       Event Grid subscriptions skipped. Re-run deploy.ps1 to retry."
     $skipEventGrid = $true
 } else {
     Write-Host "       + System keys available ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
