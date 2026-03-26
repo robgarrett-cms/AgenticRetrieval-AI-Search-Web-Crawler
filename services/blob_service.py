@@ -3,6 +3,7 @@ import json
 import logging
 import os
 
+from azure.core.exceptions import ResourceExistsError
 from azure.identity import DefaultAzureCredential
 from azure.storage.blob import BlobClient, BlobServiceClient, ContentSettings
 from azure.storage.queue import QueueClient
@@ -84,7 +85,10 @@ def enqueue_url_messages(messages: list[dict]) -> int:
     account_url = f"https://{account_name}.queue.core.windows.net"
 
     queue_client = QueueClient(account_url, queue_name, credential=_credential)
-    queue_client.create_queue()  # idempotent — no-op if already exists
+    try:
+        queue_client.create_queue()
+    except ResourceExistsError:
+        pass
 
     enqueued = 0
     for msg in messages:
