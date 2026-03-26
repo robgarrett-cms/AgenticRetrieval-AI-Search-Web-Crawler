@@ -12,3 +12,4 @@ param gptModelName = 'gpt-4.1'
 param gptCapacity = 500
 param hostingPlanSku = 'FC1'
 param accountKind = 'AIServices'
+param foundryProjectName = 'webcrawlerproject'

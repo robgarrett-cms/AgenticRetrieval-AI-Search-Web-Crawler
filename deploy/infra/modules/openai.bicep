@@ -32,6 +32,9 @@ param gptCapacity int
 @description('Account kind: OpenAI or AIServices (AI Foundry)')
 param accountKind string = 'AIServices'
 
+@description('AI Foundry project name (created under the account)')
+param projectName string
+
 resource openAiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
   name: openAiAccountName
   location: location
@@ -47,6 +50,17 @@ resource openAiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
     disableLocalAuth: false
     publicNetworkAccess: 'Enabled'
   }
+}
+
+// AI Foundry project (child of the AIServices account)
+resource foundryProject 'Microsoft.CognitiveServices/accounts/projects@2024-10-01' = {
+  parent: openAiAccount
+  name: projectName
+  location: location
+  identity: {
+    type: 'SystemAssigned'
+  }
+  properties: {}
 }
 
 resource embeddingDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10-01' = {

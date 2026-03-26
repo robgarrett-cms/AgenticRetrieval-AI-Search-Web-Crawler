@@ -35,6 +35,9 @@ param gptCapacity int = 500
 @description('Cognitive Services account kind: OpenAI or AIServices (AI Foundry)')
 param accountKind string = 'AIServices'
 
+@description('AI Foundry project name')
+param foundryProjectName string = '${projectName}project'
+
 @description('Hosting plan SKU: FC1 (Flex Consumption), Y1 (Consumption), EP1 (Elastic Premium)')
 param hostingPlanSku string = 'FC1'
 
@@ -87,6 +90,7 @@ module openAi 'modules/openai.bicep' = {
     openAiAccountName: openAiAccountName
     sku: openAiSku
     accountKind: accountKind
+    projectName: foundryProjectName
     embeddingDeploymentName: embeddingDeploymentName
     embeddingModelName: embeddingModelName
     embeddingCapacity: embeddingCapacity
