@@ -39,7 +39,7 @@ param accountKind string = 'AIServices'
 param foundryProjectName string = '${projectName}project'
 
 @description('Hosting plan SKU: FC1 (Flex Consumption), Y1 (Consumption), EP1 (Elastic Premium)')
-param hostingPlanSku string = 'Y1'
+param hostingPlanSku string = 'FC1'
 
 // ---------------------------------------------------------------------------
 // Resource naming (per research.md R8)

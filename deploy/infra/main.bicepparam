@@ -10,6 +10,6 @@ param embeddingCapacity = 350
 param gptDeploymentName = 'gpt-4.1'
 param gptModelName = 'gpt-4.1'
 param gptCapacity = 200
-param hostingPlanSku = 'Y1'
+param hostingPlanSku = 'FC1'
 param accountKind = 'AIServices'
 param foundryProjectName = 'webcrawlerproject'

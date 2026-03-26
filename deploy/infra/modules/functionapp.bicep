@@ -82,13 +82,38 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
   properties: {
     serverFarmId: appServicePlan.id
     httpsOnly: true
-    siteConfig: {
-      linuxFxVersion: 'Python|3.11'
-      appSettings: [
-        {
-          name: 'FUNCTIONS_WORKER_RUNTIME'
-          value: 'python'
+    // Flex Consumption requires functionAppConfig for runtime/deployment
+    functionAppConfig: isFlexConsumption ? {
+      deployment: {
+        storage: {
+          type: 'blobContainer'
+          value: '${storageBlobEndpoint}deploymentpackage'
+          authentication: {
+            type: 'StorageAccountConnectionString'
+            storageAccountConnectionStringName: 'AzureWebJobsStorage'
+          }
         }
+      }
+      runtime: {
+        name: 'python'
+        version: '3.11'
+      }
+      scaleAndConcurrency: {
+        maximumInstanceCount: 100
+        instanceMemoryMB: 2048
+      }
+    } : null
+    siteConfig: {
+      linuxFxVersion: isFlexConsumption ? null : 'Python|3.11'
+      appSettings: concat(
+        // FUNCTIONS_WORKER_RUNTIME is NOT allowed for Flex Consumption
+        isFlexConsumption ? [] : [
+          {
+            name: 'FUNCTIONS_WORKER_RUNTIME'
+            value: 'python'
+          }
+        ],
+        [
         {
           name: 'AzureWebJobsStorage'
           value: storageConnectionString
@@ -185,7 +210,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
           name: 'USER_AGENT'
           value: 'AgenticRetrieval-WebCrawler/1.0'
         }
-      ]
+      ])
     }
   }
 }
