@@ -28,5 +28,5 @@ resource searchService 'Microsoft.Search/searchServices@2024-06-01-preview' = {
 }
 
 output searchServiceId string = searchService.id
-output searchEndpoint string = 'https://${searchService.name}.search.${environment().suffixes.storage == 'core.windows.net' ? 'windows.net' : environment().suffixes.storage}'
+output searchEndpoint string = 'https://${searchService.name}.search.windows.net'
 output searchPrincipalId string = searchService.identity.principalId

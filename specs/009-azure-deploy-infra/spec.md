@@ -146,10 +146,17 @@ As a developer, I need the Function App's application settings automatically con
 
 ## Assumptions
 
-- The target Azure subscription has sufficient quotas for the selected SKUs (Function App Flex Consumption, AI Search Basic/Standard, Azure OpenAI gpt-4.1 and text-embedding-3-large).
+- The target Azure subscription has sufficient quotas for the selected SKUs (Function App Flex Consumption, AI Search Standard2, Azure OpenAI gpt-4.1 and text-embedding-3-large).
 - The Event Grid resource provider is registered in the subscription.
 - The deployer has Owner or User Access Administrator role on the resource group (required to create RBAC role assignments).
 - The AI Search service supports knowledge bases / agentic retrieval in the selected region.
 - The Azure OpenAI resource supports gpt-4.1 and text-embedding-3-large deployments in the selected region.
 - Infrastructure-as-Code tooling choice (Bicep, Terraform, or azd) is determined during the planning phase — the spec is tool-agnostic.
 - The deployment must work in Azure Commercial and Azure GCC (which shares commercial infrastructure and endpoints). GCC High / DoD (.us endpoints) support is via parameter overrides but not the primary target.
+
+## Clarifications
+
+### Session 2026-03-26
+
+- Q: Should AI Search default to basic or standard SKU? → A: `standard2` — basic does not support knowledge bases / agentic retrieval. Standard2 provides higher throughput and partition support.
+- Q: How should search endpoint be constructed in Bicep? → A: Use `'https://${name}.search.windows.net'` — the Search endpoint pattern is the same for commercial and GCC. No `environment()` property exists for search endpoints.

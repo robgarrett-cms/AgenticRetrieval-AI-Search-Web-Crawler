@@ -9,7 +9,7 @@ param location string = resourceGroup().location
 param projectName string = 'webcrawler'
 
 @description('AI Search SKU')
-param searchSku string = 'basic'
+param searchSku string = 'standard2'
 
 @description('Azure OpenAI SKU')
 param openAiSku string = 'S0'

@@ -2,7 +2,7 @@ using 'main.bicep'
 
 param location = 'eastus2'
 param projectName = 'webcrawler'
-param searchSku = 'basic'
+param searchSku = 'standard2'
 param openAiSku = 'S0'
 param embeddingDeploymentName = 'text-embedding-3-large'
 param embeddingModelName = 'text-embedding-3-large'
