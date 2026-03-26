@@ -1,0 +1,122 @@
+// ---------------------------------------------------------------------------
+// Function App + App Service Plan (SAMI enabled, all app settings)
+// ---------------------------------------------------------------------------
+
+@description('Azure region')
+param location string
+
+@description('Function App name')
+param functionAppName string
+
+@description('App Service Plan name')
+param appServicePlanName string
+
+@description('Hosting plan SKU: FC1 (Flex Consumption), Y1 (Consumption), EP1 (Elastic Premium)')
+param hostingPlanSku string
+
+@description('Storage Account name')
+param storageAccountName string
+
+@description('Storage Account connection string (for AzureWebJobsStorage)')
+@secure()
+param storageConnectionString string
+
+@description('Storage blob endpoint (from ARM)')
+param storageBlobEndpoint string
+
+@description('Storage queue endpoint (from ARM)')
+param storageQueueEndpoint string
+
+@description('Application Insights connection string')
+param appInsightsConnectionString string
+
+@description('AI Search endpoint')
+param searchEndpoint string
+
+@description('Azure OpenAI endpoint')
+param openAiEndpoint string
+
+@description('Embedding deployment name')
+param embeddingDeploymentName string
+
+@description('Embedding model name')
+param embeddingModelName string
+
+@description('GPT deployment name')
+param gptDeploymentName string
+
+@description('GPT model name')
+param gptModelName string
+
+// Determine plan properties based on SKU
+var isFlexConsumption = hostingPlanSku == 'FC1'
+var isConsumption = hostingPlanSku == 'Y1'
+var planSku = isFlexConsumption ? {
+  name: 'FC1'
+  tier: 'FlexConsumption'
+} : isConsumption ? {
+  name: 'Y1'
+  tier: 'Dynamic'
+} : {
+  name: hostingPlanSku
+  tier: 'ElasticPremium'
+}
+
+resource appServicePlan 'Microsoft.Web/serverfarms@2024-04-01' = {
+  name: appServicePlanName
+  location: location
+  kind: 'linux'
+  sku: planSku
+  properties: {
+    reserved: true // Linux
+  }
+}
+
+resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
+  name: functionAppName
+  location: location
+  kind: 'functionapp,linux'
+  identity: {
+    type: 'SystemAssigned'
+  }
+  properties: {
+    serverFarmId: appServicePlan.id
+    httpsOnly: true
+    siteConfig: {
+      linuxFxVersion: 'Python|3.11'
+      pythonVersion: '3.11'
+      appSettings: [
+        { name: 'AzureWebJobsStorage'; value: storageConnectionString }
+        { name: 'FUNCTIONS_WORKER_RUNTIME'; value: 'python' }
+        { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING'; value: appInsightsConnectionString }
+        { name: 'STORAGE_ACCOUNT_NAME'; value: storageAccountName }
+        { name: 'STORAGE_BLOB_ENDPOINT'; value: storageBlobEndpoint }
+        { name: 'STORAGE_QUEUE_ENDPOINT'; value: storageQueueEndpoint }
+        { name: 'INPUT_CONTAINER_NAME'; value: 'url-input' }
+        { name: 'OUTPUT_CONTAINER_NAME'; value: 'markdown-output' }
+        { name: 'URL_QUEUE_NAME'; value: 'url-processing' }
+        { name: 'SEARCH_ENDPOINT'; value: searchEndpoint }
+        { name: 'SEARCH_INDEX_NAME'; value: 'web-content-index' }
+        { name: 'KNOWLEDGE_SOURCE_NAME'; value: 'web-content-source' }
+        { name: 'KNOWLEDGE_BASE_NAME'; value: 'web-content-kb' }
+        { name: 'AOAI_ENDPOINT'; value: openAiEndpoint }
+        { name: 'AOAI_EMBEDDING_DEPLOYMENT'; value: embeddingDeploymentName }
+        { name: 'AOAI_EMBEDDING_MODEL'; value: embeddingModelName }
+        { name: 'AOAI_GPT_DEPLOYMENT'; value: gptDeploymentName }
+        { name: 'AOAI_GPT_MODEL'; value: gptModelName }
+        { name: 'AOAI_TOKEN_SCOPE'; value: 'https://cognitiveservices.azure.com/.default' }
+        { name: 'CHUNK_MAX_TOKENS'; value: '512' }
+        { name: 'CHUNK_OVERLAP_TOKENS'; value: '50' }
+        { name: 'REASONING_EFFORT'; value: 'medium' }
+        { name: 'URL_FETCH_TIMEOUT_SECONDS'; value: '30' }
+        { name: 'MAX_CONTENT_SIZE_BYTES'; value: '5242880' }
+        { name: 'USER_AGENT'; value: 'AgenticRetrieval-WebCrawler/1.0' }
+      ]
+    }
+  }
+}
+
+output functionAppId string = functionApp.id
+output functionAppPrincipalId string = functionApp.identity.principalId
+output functionAppName string = functionApp.name
+output functionAppUrl string = 'https://${functionApp.properties.defaultHostName}'

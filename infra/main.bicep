@@ -1,0 +1,134 @@
+// ---------------------------------------------------------------------------
+// main.bicep — Orchestrator for all infrastructure modules
+// ---------------------------------------------------------------------------
+
+@description('Azure region for all resources')
+param location string = resourceGroup().location
+
+@description('Base name for resource naming convention')
+param projectName string = 'webcrawler'
+
+@description('AI Search SKU')
+param searchSku string = 'basic'
+
+@description('Azure OpenAI SKU')
+param openAiSku string = 'S0'
+
+@description('Embedding model deployment name')
+param embeddingDeploymentName string = 'text-embedding-3-large'
+
+@description('Embedding model name')
+param embeddingModelName string = 'text-embedding-3-large'
+
+@description('Embedding model TPM capacity')
+param embeddingCapacity int = 120
+
+@description('GPT model deployment name')
+param gptDeploymentName string = 'gpt-4o'
+
+@description('GPT model name')
+param gptModelName string = 'gpt-4o'
+
+@description('GPT model TPM capacity')
+param gptCapacity int = 80
+
+@description('Hosting plan SKU: FC1 (Flex Consumption), Y1 (Consumption), EP1 (Elastic Premium)')
+param hostingPlanSku string = 'FC1'
+
+// ---------------------------------------------------------------------------
+// Resource naming (per research.md R8)
+// ---------------------------------------------------------------------------
+var suffix = uniqueString(resourceGroup().id)
+var storageAccountName = toLower('st${projectName}${take(suffix, 4)}')
+var functionAppName = 'func-${projectName}'
+var appServicePlanName = 'asp-${projectName}'
+var searchServiceName = 'srch-${projectName}'
+var openAiAccountName = 'oai-${projectName}'
+var appInsightsName = 'appi-${projectName}'
+var logAnalyticsName = 'log-${projectName}'
+
+// ---------------------------------------------------------------------------
+// Module deployments — implicit dependencies via output→input wiring
+// ---------------------------------------------------------------------------
+
+module storage 'modules/storage.bicep' = {
+  name: 'storage'
+  params: {
+    location: location
+    storageAccountName: storageAccountName
+  }
+}
+
+module appInsights 'modules/appinsights.bicep' = {
+  name: 'appinsights'
+  params: {
+    location: location
+    logAnalyticsName: logAnalyticsName
+    appInsightsName: appInsightsName
+  }
+}
+
+module search 'modules/search.bicep' = {
+  name: 'search'
+  params: {
+    location: location
+    searchServiceName: searchServiceName
+    sku: searchSku
+  }
+}
+
+module openAi 'modules/openai.bicep' = {
+  name: 'openai'
+  params: {
+    location: location
+    openAiAccountName: openAiAccountName
+    sku: openAiSku
+    embeddingDeploymentName: embeddingDeploymentName
+    embeddingModelName: embeddingModelName
+    embeddingCapacity: embeddingCapacity
+    gptDeploymentName: gptDeploymentName
+    gptModelName: gptModelName
+    gptCapacity: gptCapacity
+  }
+}
+
+module functionApp 'modules/functionapp.bicep' = {
+  name: 'functionapp'
+  params: {
+    location: location
+    functionAppName: functionAppName
+    appServicePlanName: appServicePlanName
+    hostingPlanSku: hostingPlanSku
+    storageAccountName: storage.outputs.storageAccountName
+    storageConnectionString: storage.outputs.connectionString
+    storageBlobEndpoint: storage.outputs.blobEndpoint
+    storageQueueEndpoint: storage.outputs.queueEndpoint
+    appInsightsConnectionString: appInsights.outputs.appInsightsConnectionString
+    searchEndpoint: search.outputs.searchEndpoint
+    openAiEndpoint: openAi.outputs.openAiEndpoint
+    embeddingDeploymentName: embeddingDeploymentName
+    embeddingModelName: embeddingModelName
+    gptDeploymentName: gptDeploymentName
+    gptModelName: gptModelName
+  }
+}
+
+module rbac 'modules/rbac.bicep' = {
+  name: 'rbac'
+  params: {
+    functionAppPrincipalId: functionApp.outputs.functionAppPrincipalId
+    searchPrincipalId: search.outputs.searchPrincipalId
+    storageAccountId: storage.outputs.storageAccountId
+    searchServiceId: search.outputs.searchServiceId
+    openAiId: openAi.outputs.openAiId
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Outputs
+// ---------------------------------------------------------------------------
+output functionAppName string = functionApp.outputs.functionAppName
+output functionAppUrl string = functionApp.outputs.functionAppUrl
+output storageAccountName string = storage.outputs.storageAccountName
+output searchEndpoint string = search.outputs.searchEndpoint
+output openAiEndpoint string = openAi.outputs.openAiEndpoint
