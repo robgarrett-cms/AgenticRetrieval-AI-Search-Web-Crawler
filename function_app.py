@@ -3,11 +3,9 @@ import json
 import logging
 import time
 
-# Suppress verbose Azure SDK HTTP logs
-logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(logging.WARNING)
-logging.getLogger("azure.storage").setLevel(logging.WARNING)
-logging.getLogger("azure.identity").setLevel(logging.WARNING)
-logging.getLogger("azure.search").setLevel(logging.WARNING)
+from services.log_config import configure_logging
+
+configure_logging()
 
 import azure.functions as func
 
@@ -139,7 +137,9 @@ def search_query(req: func.HttpRequest) -> func.HttpResponse:
     except Exception as exc:
         response_time = round(time.time() - start_time, 2)
         logger.error(
-            "SearchQuery failed",
+            "SearchQuery failed: %s",
+            exc,
+            exc_info=True,
             extra={"question_length": len(query_request.question), "error": str(exc), "response_time_seconds": response_time},
         )
         return func.HttpResponse(

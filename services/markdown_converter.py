@@ -31,6 +31,11 @@ def convert_html_to_markdown(html: str) -> tuple[str, str | None]:
     markdown_content = md(html_to_convert, heading_style="ATX", strip=["img"])
     markdown_content = re.sub(r"\n{3,}", "\n\n", markdown_content).strip()
 
+    logger.info(
+        "HTML converted to markdown",
+        extra={"title": page_title, "markdown_length": len(markdown_content)},
+    )
+
     return markdown_content, page_title
 
 
