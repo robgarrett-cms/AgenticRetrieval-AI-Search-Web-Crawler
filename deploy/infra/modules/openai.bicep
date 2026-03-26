@@ -49,6 +49,7 @@ resource openAiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
     customSubDomainName: openAiAccountName
     disableLocalAuth: false
     publicNetworkAccess: 'Enabled'
+    allowProjectManagement: true
   }
 }
 
