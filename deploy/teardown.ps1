@@ -63,10 +63,11 @@ if ($rgExists -eq 'true') {
 Write-Host "[2/3] Purging soft-deleted Azure OpenAI resource '$openAiName'..." -ForegroundColor Yellow
 
 # Find the soft-deleted resource to get its actual location (may differ from param)
-$deleted = az cognitiveservices account list-deleted --query "[?name=='$openAiName'] | [0].{location:location, rg:resourceGroup}" --output json 2>$null | ConvertFrom-Json
+$deletedJson = az cognitiveservices account list-deleted --query "[?name=='$openAiName'] | [0]" --output json 2>$null
+$deleted = if ($deletedJson) { $deletedJson | ConvertFrom-Json } else { $null }
 if ($deleted) {
     $purgeLocation = $deleted.location
-    $purgeRg = if ($deleted.rg) { $deleted.rg } else { $ResourceGroup }
+    $purgeRg = if ($deleted.resourceGroup) { $deleted.resourceGroup } else { $ResourceGroup }
     Write-Host "  Found soft-deleted resource in '$purgeLocation'. Purging..." -ForegroundColor Gray
     try {
         az cognitiveservices account purge `
@@ -76,7 +77,7 @@ if ($deleted) {
             --output none 2>$null
         Write-Host "  Purge completed."
     } catch {
-        Write-Host "  Purge failed — may need manual cleanup." -ForegroundColor Yellow
+        Write-Host "  Purge failed - may need manual cleanup." -ForegroundColor Yellow
     }
 } else {
     Write-Host "  No soft-deleted resource found. Skipping."
