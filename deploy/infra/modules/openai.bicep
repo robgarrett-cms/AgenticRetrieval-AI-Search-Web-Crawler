@@ -83,4 +83,6 @@ resource gptDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10
 }
 
 output openAiId string = openAiAccount.id
-output openAiEndpoint string = openAiAccount.properties.endpoint
+// The OpenAI SDK requires the .openai.azure.com endpoint, NOT the
+// .cognitiveservices.azure.com default from properties.endpoint.
+output openAiEndpoint string = 'https://${openAiAccount.name}.openai.azure.com/'
