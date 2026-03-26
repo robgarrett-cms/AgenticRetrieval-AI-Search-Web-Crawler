@@ -50,7 +50,7 @@ param(
     [string]$OpenAiSku = 'S0',
     [int]$EmbeddingCapacity = 551,
     [int]$GptCapacity = 500,
-    [string]$HostingPlanSku = 'FC1',
+    [string]$HostingPlanSku = 'Y1',
     [switch]$WhatIf
 )
 $ErrorActionPreference = 'Stop'
