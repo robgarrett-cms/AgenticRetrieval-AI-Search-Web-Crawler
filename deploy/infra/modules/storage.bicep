@@ -43,6 +43,15 @@ resource markdownOutputContainer 'Microsoft.Storage/storageAccounts/blobServices
   }
 }
 
+// Required by Flex Consumption Function App for code deployment packages
+resource deploymentPackageContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: 'deploymentpackage'
+  properties: {
+    publicAccess: 'None'
+  }
+}
+
 resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-05-01' = {
   parent: storageAccount
   name: 'default'
