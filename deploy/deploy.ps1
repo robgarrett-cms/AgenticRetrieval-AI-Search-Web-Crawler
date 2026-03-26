@@ -123,48 +123,87 @@ Write-Host "[2/6] Event Grid Provider Registration" -ForegroundColor Yellow
 az provider register --namespace Microsoft.EventGrid --wait 2>$null
 Write-Host "       + Microsoft.EventGrid registered ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
 
-# --- Step 3: Bicep Infrastructure ---
+# --- Step 3: Bicep Infrastructure (with live per-resource logging) ---
 Write-Host "[3/6] Infrastructure (Bicep)" -ForegroundColor Yellow
 Write-Host "       Deploying 6 modules. This may take 5-10 minutes..." -ForegroundColor Gray
+Write-Host ""
 
 $deploymentName = "main-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-$deployOutput = az deployment group create `
-    --resource-group $ResourceGroup `
-    --name $deploymentName `
-    --template-file $bicepFile `
-    --parameters `
-        location=$Location `
-        projectName=$ProjectName `
-        searchSku=$SearchSku `
-        openAiSku=$OpenAiSku `
-        embeddingCapacity=$EmbeddingCapacity `
-        gptCapacity=$GptCapacity `
-        hostingPlanSku=$HostingPlanSku `
-    --output json | ConvertFrom-Json
+# Start deployment as a background job so we can poll operations
+$deployJob = Start-Job -ScriptBlock {
+    param($rg, $name, $file, $loc, $proj, $sSku, $oSku, $eCap, $gCap, $hSku)
+    az deployment group create `
+        --resource-group $rg `
+        --name $name `
+        --template-file $file `
+        --parameters `
+            location=$loc `
+            projectName=$proj `
+            searchSku=$sSku `
+            openAiSku=$oSku `
+            embeddingCapacity=$eCap `
+            gptCapacity=$gCap `
+            hostingPlanSku=$hSku `
+        --output json
+} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku
 
-if (-not $deployOutput -or -not $deployOutput.properties) {
+# Poll deployment operations for live per-resource status
+$seen = @{}
+$deployRunning = $true
+Start-Sleep -Seconds 10  # Give ARM a moment to register the deployment
+
+while ($deployRunning) {
+    # Check if job finished
+    if ($deployJob.State -ne 'Running') {
+        $deployRunning = $false
+    }
+
+    # Poll operations
+    $ops = az deployment operation group list `
+        --resource-group $ResourceGroup `
+        --name $deploymentName `
+        --query "[?properties.targetResource.resourceName != null].{resource:properties.targetResource.resourceName, type:properties.targetResource.resourceType, status:properties.provisioningState, duration:properties.duration}" `
+        --output json 2>$null | ConvertFrom-Json
+
+    if ($ops) {
+        foreach ($op in $ops) {
+            $key = "$($op.resource)|$($op.status)"
+            if (-not $seen.ContainsKey($key)) {
+                $seen[$key] = $true
+                $shortType = ($op.type -split '/')[-1]
+                if ($op.status -eq 'Running' -or $op.status -eq 'Accepted') {
+                    Write-Host "       ... $($op.resource) [$shortType] deploying..." -ForegroundColor Gray
+                } elseif ($op.status -eq 'Succeeded') {
+                    $duration = if ($op.duration) { " ($($op.duration))" } else { '' }
+                    Write-Host "       + $($op.resource) [$shortType]$duration" -ForegroundColor Green
+                } elseif ($op.status -eq 'Failed') {
+                    Write-Host "       X $($op.resource) [$shortType] FAILED" -ForegroundColor Red
+                }
+            }
+        }
+    }
+
+    if ($deployRunning) { Start-Sleep -Seconds 8 }
+}
+
+# Collect the job output
+$rawOutput = Receive-Job -Job $deployJob -Wait
+Remove-Job -Job $deployJob
+
+# Check for errors
+if (-not $rawOutput) {
+    Write-Host ""
     Write-Error "Bicep deployment failed. Check the errors above."
     exit 1
 }
 
-# Show per-resource results from deployment operations
-Write-Host ""
-$ops = az deployment operation group list `
-    --resource-group $ResourceGroup `
-    --name $deploymentName `
-    --query "[?properties.targetResource.resourceType != null].{resource:properties.targetResource.resourceName, type:properties.targetResource.resourceType, status:properties.provisioningState, duration:properties.duration}" `
-    --output json 2>$null | ConvertFrom-Json
-
-if ($ops) {
-    foreach ($op in $ops) {
-        $icon = if ($op.status -eq 'Succeeded') { '+' } else { 'X' }
-        $color = if ($op.status -eq 'Succeeded') { 'Green' } else { 'Red' }
-        $shortType = ($op.type -split '/')[-1]
-        $duration = if ($op.duration) { " ($($op.duration))" } else { '' }
-        Write-Host "       $icon $($op.resource) [$shortType]$duration" -ForegroundColor $color
-    }
+$deployOutput = $rawOutput | ConvertFrom-Json
+if (-not $deployOutput -or -not $deployOutput.properties) {
+    Write-Host $rawOutput -ForegroundColor Red
+    Write-Error "Bicep deployment failed."
+    exit 1
 }
 
 $funcAppName = $deployOutput.properties.outputs.functionAppName.value
