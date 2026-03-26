@@ -235,6 +235,20 @@ Write-Host "         OpenAI       : $($deployOutput.properties.outputs.openAiEnd
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host ""
 Write-Host "[4/6] Application Code" -ForegroundColor Yellow
+
+# Wait for Function App to be ready (new Consumption apps need time to start)
+Write-Host "       Waiting for Function App to be ready..." -ForegroundColor Gray
+$readyWait = 0
+while ($readyWait -lt 90) {
+    try {
+        $status = az functionapp show --name $funcAppName --resource-group $ResourceGroup --query "state" --output tsv 2>$null
+        if ($status -eq 'Running') { break }
+    } catch {}
+    Start-Sleep -Seconds 10
+    $readyWait += 10
+    Write-Host "       Waiting... ($readyWait/90 s, state: $status)" -ForegroundColor Gray
+}
+
 Write-Host "       Publishing via func azure functionapp publish..." -ForegroundColor Gray
 Push-Location (Join-Path $PSScriptRoot '..')
 # Set Python version explicitly to work around func 4.8.0 version detection crash
