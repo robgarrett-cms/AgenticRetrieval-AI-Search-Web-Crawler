@@ -48,8 +48,8 @@ param(
     [string]$ProjectName = 'webcrawler',
     [string]$SearchSku = 'standard',
     [string]$OpenAiSku = 'S0',
-    [int]$EmbeddingCapacity = 551,
-    [int]$GptCapacity = 500,
+    [int]$EmbeddingCapacity = 350,
+    [int]$GptCapacity = 200,
     [string]$HostingPlanSku = 'Y1',
     [switch]$WhatIf
 )
