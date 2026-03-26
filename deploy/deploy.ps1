@@ -291,6 +291,7 @@ if ($skipEventGrid) {
 
     Write-Host "       Creating subscription: url-input -> UrlToMarkdown" -ForegroundColor Gray
     $urlInputEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.UrlToMarkdown&code=${blobKey}"
+    $ErrorActionPreference = 'Continue'
     az eventgrid system-topic event-subscription create `
         --name "url-input-sub" `
         --system-topic-name $systemTopicName `
@@ -314,6 +315,7 @@ if ($skipEventGrid) {
         --output none 2>$null
 
     Write-Host "       + 2 Event Grid subscriptions created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+    $ErrorActionPreference = 'Stop'
 }
 
 # --- Summary ---
