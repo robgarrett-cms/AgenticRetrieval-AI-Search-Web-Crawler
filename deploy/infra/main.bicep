@@ -21,16 +21,19 @@ param embeddingDeploymentName string = 'text-embedding-3-large'
 param embeddingModelName string = 'text-embedding-3-large'
 
 @description('Embedding model TPM capacity')
-param embeddingCapacity int = 120
+param embeddingCapacity int = 551
 
 @description('GPT model deployment name')
-param gptDeploymentName string = 'gpt-4o'
+param gptDeploymentName string = 'gpt-4.1'
 
 @description('GPT model name')
-param gptModelName string = 'gpt-4o'
+param gptModelName string = 'gpt-4.1'
 
 @description('GPT model TPM capacity')
-param gptCapacity int = 80
+param gptCapacity int = 500
+
+@description('Cognitive Services account kind: OpenAI or AIServices (AI Foundry)')
+param accountKind string = 'AIServices'
 
 @description('Hosting plan SKU: FC1 (Flex Consumption), Y1 (Consumption), EP1 (Elastic Premium)')
 param hostingPlanSku string = 'FC1'
@@ -83,6 +86,7 @@ module openAi 'modules/openai.bicep' = {
     location: location
     openAiAccountName: openAiAccountName
     sku: openAiSku
+    accountKind: accountKind
     embeddingDeploymentName: embeddingDeploymentName
     embeddingModelName: embeddingModelName
     embeddingCapacity: embeddingCapacity

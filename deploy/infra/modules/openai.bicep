@@ -29,10 +29,13 @@ param gptModelName string
 @description('GPT model TPM capacity')
 param gptCapacity int
 
+@description('Account kind: OpenAI or AIServices (AI Foundry)')
+param accountKind string = 'AIServices'
+
 resource openAiAccount 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
   name: openAiAccountName
   location: location
-  kind: 'OpenAI'
+  kind: accountKind
   sku: {
     name: sku
   }
@@ -50,7 +53,7 @@ resource embeddingDeployment 'Microsoft.CognitiveServices/accounts/deployments@2
   parent: openAiAccount
   name: embeddingDeploymentName
   sku: {
-    name: 'Standard'
+    name: 'GlobalStandard'
     capacity: embeddingCapacity
   }
   properties: {
@@ -67,7 +70,7 @@ resource gptDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-10
   name: gptDeploymentName
   dependsOn: [embeddingDeployment] // Sequential to avoid throttling
   sku: {
-    name: 'Standard'
+    name: 'GlobalStandard'
     capacity: gptCapacity
   }
   properties: {
