@@ -1,25 +1,18 @@
-import base64
-import json
 import logging
 import os
 
 from azure.identity import DefaultAzureCredential
 from azure.storage.blob import BlobClient, BlobServiceClient, ContentSettings
-from azure.storage.queue import QueueClient
 
 logger = logging.getLogger(__name__)
 
 _credential = DefaultAzureCredential()
-_blob_service_client: BlobServiceClient | None = None
 
 
 def _get_blob_service_client() -> BlobServiceClient:
-    global _blob_service_client
-    if _blob_service_client is None:
-        account_name = os.environ["STORAGE_ACCOUNT_NAME"]
-        account_url = f"https://{account_name}.blob.core.windows.net"
-        _blob_service_client = BlobServiceClient(account_url, credential=_credential)
-    return _blob_service_client
+    account_name = os.environ["STORAGE_ACCOUNT_NAME"]
+    account_url = f"https://{account_name}.blob.core.windows.net"
+    return BlobServiceClient(account_url, credential=_credential)
 
 
 def read_input_blob(blob_url: str) -> str:
@@ -69,40 +62,3 @@ def read_blob_metadata(blob_name: str) -> dict[str, str]:
         extra={"blob_name": blob_name, "metadata_keys": list(metadata.keys())},
     )
     return metadata
-
-
-def enqueue_url_messages(urls: list[dict]) -> int:
-    """Enqueue one message per URL to the url-processing queue.
-
-    Each dict must have keys: url, source_blob_name, line_number.
-    Messages are base64-encoded for Azure Storage Queue compatibility.
-    Returns the number of messages successfully enqueued.
-    """
-    account_name = os.environ["STORAGE_ACCOUNT_NAME"]
-    queue_name = os.environ.get("URL_QUEUE_NAME", "url-processing")
-    account_url = f"https://{account_name}.queue.core.windows.net"
-
-    queue_client = QueueClient(
-        account_url=account_url,
-        queue_name=queue_name,
-        credential=_credential,
-    )
-
-    # Ensure the queue exists (idempotent)
-    try:
-        queue_client.create_queue()
-    except Exception:
-        pass  # Queue already exists — expected
-
-    enqueued = 0
-    for url_msg in urls:
-        raw = json.dumps(url_msg)
-        encoded = base64.b64encode(raw.encode("utf-8")).decode("ascii")
-        queue_client.send_message(encoded)
-        enqueued += 1
-
-    logger.info(
-        "URL messages enqueued",
-        extra={"enqueued_count": enqueued, "queue_name": queue_name},
-    )
-    return enqueued

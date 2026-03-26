@@ -1,6 +1,6 @@
 ﻿# AgenticRetrieval-AI-Search-Web-Crawler Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2026-03-20
+Auto-generated from all feature plans. Last updated: 2026-03-19
 
 ## Active Technologies
 - Python 3.11 + `azure-search-documents` (>=11.6.0b13 for agentic retrieval), `openai`, `tiktoken` (for token-aware chunking), plus existing deps from Feature 001 (002-search-agentic-retrieval)
@@ -8,8 +8,6 @@ Auto-generated from all feature plans. Last updated: 2026-03-20
 - Python 3.11 + Existing deps (`openai`, `azure-search-documents`) — no new packages needed (004-enriched-indexing)
 - Python 3.11+ + `azure-storage-blob` (blob metadata API), `azure-functions` (blob trigger) (005-urlencode-blob-name)
 - Azure Blob Storage (output container for markdown blobs) (005-urlencode-blob-name)
-- Python 3.11 + `azure-functions`, `azure-storage-blob`, `azure-storage-queue`, `azure-search-documents`, `openai`, `tenacity`, `tiktoken`, `httpx`, `pydantic` (006-perf-scale-improvements)
-- Azure Blob Storage (containers: `url-input`, `markdown-output`), Azure Storage Queue (`url-processing`) (006-perf-scale-improvements)
 
 - Python 3.11 + `azure-functions`, `azure-storage-blob`, `azure-identity`, `pydantic`, `httpx`, `markdownify`, `beautifulsoup4` (001-url-markdown-parser)
 
@@ -29,9 +27,9 @@ cd src; pytest; ruff check .
 Python 3.11: Follow standard conventions
 
 ## Recent Changes
-- 006-perf-scale-improvements: Added Python 3.11 + `azure-functions`, `azure-storage-blob`, `azure-storage-queue`, `azure-search-documents`, `openai`, `tenacity`, `tiktoken`, `httpx`, `pydantic`
 - 005-urlencode-blob-name: Added Python 3.11+ + `azure-storage-blob` (blob metadata API), `azure-functions` (blob trigger)
 - 004-enriched-indexing: Added Python 3.11 + Existing deps (`openai`, `azure-search-documents`) — no new packages needed
+- 002-search-agentic-retrieval: Added Python 3.11 + `azure-search-documents` (>=11.6.0b13 for agentic retrieval), `openai`, `tiktoken` (for token-aware chunking), plus existing deps from Feature 001
 
 
 <!-- MANUAL ADDITIONS START -->
