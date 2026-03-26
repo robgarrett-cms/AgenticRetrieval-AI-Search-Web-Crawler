@@ -115,6 +115,9 @@ documentation).
 - **Tokenization**: `tiktoken` (token-based content truncation)
 - **Validation**: `pydantic` (input/output models)
 - **HTTP**: `httpx` (URL fetching with streaming and size guards)
+- **Logging**: `rich` (RichHandler for color-coded console output
+  and syntax-highlighted tracebacks; standard `logging.Handler`
+  subclass)
 
 ## Project Structure
 
@@ -172,4 +175,4 @@ SDK client creation is a violation.
 Every feature plan MUST include a Constitution Check table verifying
 compliance with all principles before implementation proceeds.
 
-**Version**: 2.1.0 | **Ratified**: 2026-03-18 | **Last Amended**: 2026-03-20
+**Version**: 2.1.1 | **Ratified**: 2026-03-18 | **Last Amended**: 2026-03-25
