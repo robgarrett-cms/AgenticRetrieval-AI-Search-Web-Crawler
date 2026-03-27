@@ -1,7 +1,7 @@
 # Research: Azure Deployment — Infrastructure, Identity & Code
 
 **Feature**: 009-azure-deploy-infra
-**Date**: 2026-03-25
+**Date**: 2026-03-25 (infrastructure), 2026-03-27 (azd deploy migration)
 
 ## R1: IaC tooling choice — Bicep vs Terraform vs azd
 
@@ -98,3 +98,67 @@ Note: For GCC High only (not GCC), override cloud via `-CloudName AzureUSGovernm
 | Azure OpenAI | `oai-{projectName}` | `oai-webcrawler` |
 | Application Insights | `appi-{projectName}` | `appi-webcrawler` |
 | Log Analytics | `log-{projectName}` | `log-webcrawler` |
+
+---
+
+## R9: Code deployment — azd deploy replaces func publish
+
+**Decision**: Replace `func azure functionapp publish --build remote --python` with `azd deploy --service api --no-prompt`.
+
+**Rationale**: Azure Functions Core Tools v4.8.0 (the latest npm release as of 2026-03-27) has a known bug that causes `System.ArgumentException: Destination is too short` during the zip/publish step. This is a .NET runtime error in the Core Tools binary — not fixable by upgrading (4.8.0 IS the latest). `azd deploy` uses a different code path (Azure CLI REST API for zip deployment) that avoids this bug. It also handles `.funcignore` natively, supports remote build for Python on Linux, and is the officially recommended deployment path for Azure Functions.
+
+**How azd deploy works for Flex Consumption (FC1)**:
+1. azd reads `azure.yaml` to find the service definition (project path, language, host type)
+2. azd packages the project directory, respecting `.funcignore` exclusions
+3. azd uploads the zip to the Function App's deployment package blob container (`deploymentpackage`)
+4. The Function App runtime detects the new package and runs `pip install -r requirements.txt` (remote build)
+5. Functions are loaded from the deployed package
+
+**Verified**: azd 1.23.8 installed locally. Supports `resourceName` env variable, `--service` flag, `--no-prompt` flag, and `.funcignore`.
+
+**Alternatives considered**:
+- **az functionapp deployment source config-zip**: Lower-level, requires manual zip creation and .funcignore handling. No path toward full azd adoption.
+- **Upgrade func Core Tools**: v4.8.0 IS the latest. The bug is in the .NET runtime layer.
+- **Full azd up**: Would replace entire deploy.ps1. But deploy.ps1 does complex post-deploy work (Event Grid subscriptions, system key retrieval, warm-up) that azd hooks can't replicate. Out of scope.
+
+## R10: azure.yaml schema for this project
+
+**Decision**: Use this `azure.yaml`:
+
+```yaml
+name: agentic-retrieval-web-crawler
+metadata:
+  template: agentic-retrieval-web-crawler@0.0.1
+infra:
+  provider: bicep
+  path: deploy/infra
+  module: main
+services:
+  api:
+    project: .
+    language: python
+    host: function
+    resourceName: ${SERVICE_API_RESOURCE_NAME}
+```
+
+**Key design decisions**:
+- `infra.path: deploy/infra` — points to existing Bicep location (not the azd-conventional `infra/`)
+- `services.api.project: .` — repo root IS the function app (function_app.py is at root)
+- `services.api.host: function` — enables .funcignore support and remote build
+- `services.api.resourceName: ${SERVICE_API_RESOURCE_NAME}` — set dynamically by deploy.ps1 so azd knows which function app to deploy to without managing its own provisioning
+
+## R11: .funcignore package exclusions
+
+**Decision**: Create `.funcignore` at repo root excluding dev artifacts, docs, specs, IaC, and IDE files. Only packages runtime files: `function_app.py`, `host.json`, `requirements.txt`, `managers/`, `models/`, `prompts/`, `services/`.
+
+**Note**: `pytest==9.0.2` is in `requirements.txt` and will still be installed during remote build (~5MB waste). Splitting to `requirements-dev.txt` is a follow-up improvement.
+
+## R12: .azure/ directory in .gitignore
+
+**Decision**: Add `.azure/` to `.gitignore`. `azd env new` creates `.azure/` with local env config that should not be committed.
+
+## R13: Flex Consumption + Y1 + EP1 compatibility
+
+**Decision**: azd deploy works with all three hosting plan SKUs without SKU-specific config.
+- **FC1**: Deploys to `deploymentpackage` blob container. Remote build on platform.
+- **Y1/EP1**: Standard zip deployment with remote build.

@@ -1,0 +1,30 @@
+# Local development artifacts
+__azurite_db_blob__.json
+__azurite_db_blob_extent__.json
+__blobstorage__/
+__pycache__/
+
+# Deployment and documentation
+deploy/
+docs/
+specs/
+.specify/
+
+# IDE and version control
+.git/
+.github/
+.vscode/
+
+# Root-level docs (not needed at runtime)
+README.md
+LICENSE
+
+# Azure and environment
+.azure/
+azure.yaml
+local.settings.json
+local.settings.sample.json
+
+# Python virtual environments
+.venv/
+.venv311/

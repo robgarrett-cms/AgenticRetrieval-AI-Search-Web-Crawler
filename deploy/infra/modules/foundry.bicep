@@ -29,6 +29,12 @@ param gptModelName string
 @description('GPT model TPM capacity')
 param gptCapacity int
 
+@description('Embedding deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
+param embeddingSkuName string = 'GlobalStandard'
+
+@description('GPT deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
+param gptSkuName string = 'GlobalStandard'
+
 @description('Account kind: OpenAI or AIServices (AI Foundry)')
 param accountKind string = 'AIServices'
 
@@ -73,18 +79,20 @@ resource modelDeployments 'Microsoft.CognitiveServices/accounts/deployments@2025
       modelName: embeddingModelName
       modelVersion: '1'
       capacity: embeddingCapacity
+      skuName: embeddingSkuName
     }
     {
       name: gptDeploymentName
       modelName: gptModelName
       modelVersion: '2025-04-14'
       capacity: gptCapacity
+      skuName: gptSkuName
     }
   ]: {
     parent: openAiAccount
     name: deployment.name
     sku: {
-      name: 'GlobalStandard'
+      name: deployment.skuName
       capacity: deployment.capacity
     }
     properties: {

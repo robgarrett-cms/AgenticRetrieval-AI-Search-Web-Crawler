@@ -19,8 +19,8 @@
 
 **Purpose**: Create the directory structure and parameter file
 
-- [X] T001 Create directory structure: `infra/` and `infra/modules/` at repository root
-- [X] T002 [P] Create infra/main.bicepparam with parameters: `location`, `projectName` (default: `'webcrawler'`), `searchSku` (default: `'basic'`), `openAiSku` (default: `'S0'`), `embeddingDeploymentName`, `embeddingModelName`, `embeddingCapacity` (120), `gptDeploymentName`, `gptModelName`, `gptCapacity` (80), `hostingPlanSku` (default: `'FC1'`) per research.md R7
+- [X] T001 Create directory structure: `deploy/infra/` and `deploy/infra/modules/` under repository root
+- [X] T002 [P] Create deploy/infra/main.bicepparam with parameters: `location`, `projectName` (default: `'webcrawler'`), `searchSku` (default: `'standard'`), `openAiSku` (default: `'S0'`), `embeddingDeploymentName`, `embeddingModelName`, `embeddingCapacity` (50), `gptDeploymentName`, `gptModelName`, `gptCapacity` (50), `hostingPlanSku` (default: `'FC1'`) per research.md R7
 
 ---
 
@@ -33,7 +33,7 @@
 - [X] T003 [P] Create infra/modules/storage.bicep — Storage Account (`Microsoft.Storage/storageAccounts`, Standard_LRS, StorageV2, HTTPS only), blob service, containers `url-input` and `markdown-output`, queue service, queue `url-processing`. Outputs: `storageAccountId`, `storageAccountName`, `blobEndpoint` (from `storageAccount.properties.primaryEndpoints.blob`), `queueEndpoint` (from `storageAccount.properties.primaryEndpoints.queue`), `connectionString` (from `listKeys()`). Use `environment().suffixes.storage` for any URL construction, never hardcode `.core.windows.net`.
 - [X] T004 [P] Create infra/modules/appinsights.bicep — Log Analytics Workspace (`Microsoft.OperationalInsights/workspaces`, PerGB2018, 30-day retention) + Application Insights (`Microsoft.Insights/components`, web type, linked to workspace). Outputs: `appInsightsConnectionString` (from `appInsights.properties.ConnectionString`), `appInsightsInstrumentationKey`.
 - [X] T005 [P] Create infra/modules/search.bicep — AI Search Service (`Microsoft.Search/searchServices`, `identity.type: 'SystemAssigned'`). Parameters: `location`, `searchServiceName`, `sku`. Outputs: `searchServiceId`, `searchEndpoint` (from `searchService.properties.endpoint`, never hardcoded), `searchPrincipalId` (from `searchService.identity.principalId`).
-- [X] T006 [P] Create infra/modules/openai.bicep — Azure OpenAI Account (`Microsoft.CognitiveServices/accounts`, kind: `OpenAI`, `identity.type: 'SystemAssigned'`, `disableLocalAuth: false`, `publicNetworkAccess: 'Enabled'`) + Embedding Deployment (`Microsoft.CognitiveServices/accounts/deployments`, text-embedding-3-large) + GPT Deployment (gpt-4.1). Parameters: `location`, `openAiAccountName`, `sku`, `embeddingDeploymentName`, `embeddingModelName`, `embeddingCapacity`, `gptDeploymentName`, `gptModelName`, `gptCapacity`. Outputs: `openAiId`, `openAiEndpoint` (from `cognitiveServicesAccount.properties.endpoint`, never hardcoded).
+- [X] T006 [P] Create deploy/infra/modules/foundry.bicep — Azure AI Services Account (`Microsoft.CognitiveServices/accounts`, kind: `AIServices`, `identity.type: 'SystemAssigned'`, `disableLocalAuth: false`, `publicNetworkAccess: 'Enabled'`, `allowProjectManagement: true`) + AI Foundry Project (`Microsoft.CognitiveServices/accounts/projects`) + Embedding Deployment (`Microsoft.CognitiveServices/accounts/deployments`, text-embedding-3-large) + GPT Deployment (gpt-4.1). Model deployments use configurable per-model SKU via `embeddingSkuName` and `gptSkuName` params (GlobalStandard, Standard, DataZoneStandard) to handle quota constraints. Parameters: `location`, `openAiAccountName`, `sku`, `accountKind`, `projectName`, `embeddingDeploymentName`, `embeddingModelName`, `embeddingCapacity`, `embeddingSkuName`, `gptDeploymentName`, `gptModelName`, `gptCapacity`, `gptSkuName`. Outputs: `openAiId`, `openAiEndpoint` (uses `.openai.azure.com` format, not `.cognitiveservices.azure.com`).
 - [X] T007 Create infra/modules/functionapp.bicep — App Service Plan (`Microsoft.Web/serverfarms`, configurable SKU via `hostingPlanSku` param: FC1/Y1/EP1, Linux) + Function App (`Microsoft.Web/sites`, kind: `functionapp,linux`, Python 3.11, `identity.type: 'SystemAssigned'`). All 24 app settings per plan.md Application Settings Matrix including `AzureWebJobsStorage` (connection string from storage module), `STORAGE_BLOB_ENDPOINT`, `STORAGE_QUEUE_ENDPOINT`, `AOAI_TOKEN_SCOPE` (default: `https://cognitiveservices.azure.com/.default`). Parameters from: storage, appinsights, search, openai module outputs. Outputs: `functionAppId`, `functionAppPrincipalId`, `functionAppName`, `functionAppUrl`.
 - [X] T008 Create infra/modules/rbac.bicep — All 7 RBAC role assignments per plan.md RBAC matrix. Parameters: `functionAppPrincipalId`, `searchPrincipalId`, `storageAccountId`, `searchServiceId`, `openAiId`. Use `guid(principalId, roleDefinitionId, scopeResourceId)` for deterministic, idempotent role assignment names (same inputs = same GUID on re-deploy). Use `subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '<guid>')` for role definition references.
 - [X] T009 Create infra/main.bicep — Orchestrator that wires all 6 modules together via implicit dependencies (output→input). Declare all top-level parameters. Compute resource names using naming convention from research.md R8 (e.g., `var storageAccountName = 'st${projectName}${uniqueString(resourceGroup().id)}'` truncated). Define outputs: `functionAppName`, `functionAppUrl`, `storageAccountName`, `searchEndpoint`, `openAiEndpoint`. Note: main.bicep is a resource-group-scoped deployment — the RG must exist before running. RG creation is handled by deploy.ps1 (T010), not Bicep.
@@ -95,7 +95,7 @@
 
 ### Implementation for User Story 4
 
-- [X] T016 [US4] Add code deployment step to deploy.ps1 — after Bicep deployment succeeds, run `func azure functionapp publish <functionAppName> --build remote --python` using the function app name captured from Bicep deployment outputs
+- [X] T016 [US4] Add code deployment step to deploy.ps1 — after Bicep deployment succeeds and Function App is HTTP-responsive, create a zip package from repo root using `.funcignore` exclusions (via .NET `ZipFile` to preserve directory structure), then deploy via `az functionapp deployment source config-zip --build-remote true`. Retry up to 3 times with 30s wait between attempts. The `.funcignore` file excludes dev artifacts (deploy/, docs/, specs/, __pycache__/, .venv/, local.settings.json) keeping the package ~70 KB.
 - [ ] T017 [US4] Verify code deployment: run the updated `deploy.ps1`, then `az functionapp function list --name func-webcrawler --resource-group rg-webcrawler --output table` should show all 4 functions
 - [ ] T018 [US4] Verify SearchQuery endpoint: call `POST /api/search` with `{"question": "test"}` and confirm a valid HTTP response (200 or 503)
 
@@ -123,8 +123,8 @@
 
 **Purpose**: Full purge capability for clean re-deployment
 
-- [X] T022 Create infra/teardown.ps1 — PowerShell script with parameters: `-ResourceGroup`, `-ProjectName`, `-Location`. Steps: (1) `az group delete --name $rgName --yes`, (2) wait for deletion via polling `az group exists`, (3) `az cognitiveservices account purge --name oai-$ProjectName --resource-group $rgName --location $Location` (wrap in try/catch — the `--resource-group` param refers to the original RG name even after deletion; Azure tracks soft-deleted resources by original RG), (4) verify clean state: `az group exists` returns false. Include error handling for cases where resources don't exist (idempotent teardown).
-- [ ] T023 Verify teardown: run `infra/teardown.ps1 -ResourceGroup rg-webcrawler -ProjectName webcrawler -Location eastus2`. Verify `az group exists --name rg-webcrawler` returns false and `az cognitiveservices account list-deleted` does not include the OpenAI resource.
+- [X] T022 Create deploy/teardown.ps1 — PowerShell script with parameter: `-ResourceGroup`. Steps: (1) discover all resources in the RG, (2) delete resources individually in dependency order (Event Grid → Web → Plans → CogServices projects → CogServices accounts → Search → AppInsights → Log Analytics → Storage), (3) `az group delete --yes --no-wait`, (4) poll `az group exists` until deleted, (5) purge soft-deleted Cognitive Services resources via `az cognitiveservices account purge`.
+- [ ] T023 Verify teardown: run `deploy/teardown.ps1 -ResourceGroup rg-webcrawler`. Verify `az group exists --name rg-webcrawler` returns false and `az cognitiveservices account list-deleted` does not include the OpenAI resource.
 
 ---
 
@@ -135,6 +135,9 @@
 - [ ] T024 Verify idempotency: run `deploy.ps1` twice in a row on the same resource group. Confirm second run produces no errors and existing data (blobs, indexed documents) is preserved (SC-005)
 - [ ] T025 Run full quickstart.md validation: execute all 6 verification steps end-to-end per quickstart.md and confirm all pass
 - [ ] T026 Verify Bicep uses `environment()` and ARM property refs: audit all 6 Bicep modules to confirm no hardcoded DNS suffixes (`.windows.net`, `.core.windows.net`, `.azure.com`). All endpoints must come from resource property references or `environment().suffixes.*`. Also verify Python code uses env-var-based endpoints (`STORAGE_BLOB_ENDPOINT`, `STORAGE_QUEUE_ENDPOINT`, `AOAI_TOKEN_SCOPE`) — already implemented in blob_service.py, embedding_service.py, enrichment_service.py.
+- [X] T027 [US4] Create `.funcignore` at repo root — exclusion patterns for zip packaging: `__azurite*`, `__blobstorage__/`, `__pycache__/`, `deploy/`, `docs/`, `specs/`, `.specify/`, `.git/`, `.github/`, `.vscode/`, `README.md`, `LICENSE`, `.azure/`, `azure.yaml`, `local.settings.json`, `local.settings.sample.json`, `.venv/`, `.venv311/`. Only runtime files are packaged: `function_app.py`, `host.json`, `requirements.txt`, `managers/`, `models/`, `prompts/`, `services/`.
+- [X] T028 [US4] Create `azure.yaml` at repo root — azd service descriptor for future `azd up` adoption. Defines service `api` with `project: .`, `language: python`, `host: function`, `infra.path: deploy/infra`. Not used by current deploy.ps1 zip deploy path.
+- [X] T029 Add `.azure/` to `.gitignore` — prevents azd environment local state from being committed.
 
 ---
 
@@ -166,7 +169,7 @@ Phase 2 parallel batch:
   T003 (storage.bicep)  ──┐
   T004 (appinsights.bicep)┤
   T005 (search.bicep)     ├── all parallel (independent files)
-  T006 (openai.bicep)     ┘
+  T006 (foundry.bicep)    ┘
 Then sequential:
   T007 (functionapp.bicep) → T008 (rbac.bicep) → T009 (main.bicep)
 
@@ -207,5 +210,8 @@ Phase 3–5 after deployment:
 - All endpoints from ARM property references — **never hardcode DNS suffixes** (GCC/GCC High compatible)
 - `AzureWebJobsStorage` = connection string (sole exception to no-secrets rule)
 - Event Grid created post-deploy via CLI (not Bicep) to avoid webhook key race condition
-- `--build remote` flag on `func publish` for correct Linux pip install
+- `--build remote` flag on zip deploy for correct Linux pip install
+- `.funcignore` controls zip package contents — excludes dev artifacts, keeps package ~70 KB
+- `azure.yaml` exists for future `azd up` adoption but is not used by current deploy path
+- Per-model deployment SKU (`EmbeddingSkuName`, `GptSkuName`) configurable for quota flexibility
 - Commit after each phase checkpoint

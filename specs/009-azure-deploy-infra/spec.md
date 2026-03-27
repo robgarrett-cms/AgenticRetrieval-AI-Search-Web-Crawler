@@ -114,13 +114,14 @@ As a developer, I need the Function App's application settings automatically con
   - Cognitive Services OpenAI User on the Azure OpenAI / AI Foundry resource
   - Storage Blob Data Reader on the Storage Account
 - **FR-007**: Event Grid subscriptions MUST be created for blob-created events on `url-input` container (→ UrlToMarkdown) and `markdown-output` container (→ MarkdownToSearchIndex).
-- **FR-008**: The Function App source code and dependencies MUST be deployable via a single command.
+- **FR-008**: The Function App source code and dependencies MUST be deployable via a single command. Code deployment uses `az functionapp deployment source config-zip --build-remote true` with a `.funcignore`-based zip package.
 - **FR-009**: All application settings MUST be configured on the Function App referencing the provisioned resources — no manual portal configuration required.
 - **FR-010**: No API keys, connection strings, or secrets MUST appear in application settings for Azure OpenAI, AI Search, or application-level blob/queue operations — only resource names, endpoints, and identity-based references. The exception is `AzureWebJobsStorage` which uses a connection string for the Functions host runtime (identity-based host storage is unreliable).
 - **FR-011**: The deployment MUST be idempotent — re-running the deployment updates resources in place without data loss.
 - **FR-012**: The deployment MUST be executable from a developer's local machine or CI/CD pipeline.
 - **FR-013**: The deployment MUST work in both Azure Commercial and Azure GCC environments. GCC uses the same commercial endpoints (`.azure.com`, `.core.windows.net`). Storage endpoints and token scopes MUST be parameterized via environment variables for future GCC High support, but defaults MUST be commercial values.
 - **FR-014**: The Function App hosting plan MUST be configurable (Flex Consumption, Consumption, Elastic Premium) to accommodate regions where Flex Consumption is unavailable (e.g., GCC).
+- **FR-015**: The Azure OpenAI model deployment SKU MUST be configurable per model (GlobalStandard, Standard, DataZoneStandard) via `EmbeddingSkuName` and `GptSkuName` parameters to accommodate subscription quota constraints.
 
 ### Key Entities
 
@@ -146,7 +147,7 @@ As a developer, I need the Function App's application settings automatically con
 
 ## Assumptions
 
-- The target Azure subscription has sufficient quotas for the selected SKUs (Function App Flex Consumption, AI Search Standard2, Azure OpenAI gpt-4.1 and text-embedding-3-large).
+- The target Azure subscription has sufficient quotas for the selected SKUs (Function App Flex Consumption, AI Search Standard, Azure OpenAI gpt-4.1 and text-embedding-3-large).
 - The Event Grid resource provider is registered in the subscription.
 - The deployer has Owner or User Access Administrator role on the resource group (required to create RBAC role assignments).
 - The AI Search service supports knowledge bases / agentic retrieval in the selected region.

@@ -51,6 +51,8 @@ param(
     [int]$EmbeddingCapacity = 50,
     [int]$GptCapacity = 50,
     [string]$HostingPlanSku = 'FC1',
+    [string]$EmbeddingSkuName = 'GlobalStandard',
+    [string]$GptSkuName = 'GlobalStandard',
     [string]$Suffix = '',
     [switch]$WhatIf
 )
@@ -99,6 +101,8 @@ if ($WhatIf) {
             embeddingCapacity=$EmbeddingCapacity `
             gptCapacity=$GptCapacity `
             hostingPlanSku=$HostingPlanSku `
+            embeddingSkuName=$EmbeddingSkuName `
+            gptSkuName=$GptSkuName `
             suffix=$Suffix
 
     $exitCode = $LASTEXITCODE
@@ -142,7 +146,7 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 # Start deployment as a background job so we can poll operations
 $deployJob = Start-Job -ScriptBlock {
-    param($rg, $name, $file, $loc, $proj, $sSku, $oSku, $eCap, $gCap, $hSku, $sfx)
+    param($rg, $name, $file, $loc, $proj, $sSku, $oSku, $eCap, $gCap, $hSku, $eSkuN, $gSkuN, $sfx)
     az deployment group create `
         --resource-group $rg `
         --name $name `
@@ -155,9 +159,11 @@ $deployJob = Start-Job -ScriptBlock {
             embeddingCapacity=$eCap `
             gptCapacity=$gCap `
             hostingPlanSku=$hSku `
+            embeddingSkuName=$eSkuN `
+            gptSkuName=$gSkuN `
             suffix=$sfx `
         --output json
-} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku, $Suffix
+} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku, $EmbeddingSkuName, $GptSkuName, $Suffix
 
 # Poll deployment operations for live per-resource status
 $seen = @{}
@@ -249,7 +255,7 @@ Write-Host "[4/6] Application Code" -ForegroundColor Yellow
 # Wait for Function App to be ready (new Consumption apps need time to start)
 Write-Host "       Waiting for Function App to be ready..." -ForegroundColor Gray
 $readyWait = 0
-while ($readyWait -lt 120) {
+while ($readyWait -lt 60) {
     try {
         $status = az functionapp show --name $funcAppName --resource-group $ResourceGroup --query "state" --output tsv 2>$null
         if ($status -eq 'Running') {
@@ -269,23 +275,70 @@ while ($readyWait -lt 120) {
 }
 Write-Host "       Function App is responding." -ForegroundColor Gray
 
-Write-Host "       Publishing via func azure functionapp publish..." -ForegroundColor Gray
-Push-Location (Join-Path $PSScriptRoot '..')
-# Set Python version explicitly to work around func 4.8.0 version detection crash
-$env:FUNCTIONS_CORE_TOOLS_PYTHON_VERSION = '3.11'
+Write-Host "       Publishing via zip deploy (remote build)..." -ForegroundColor Gray
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
+Push-Location $repoRoot
+
+# Create deployment zip, respecting .funcignore exclusions
+$zipPath = Join-Path $env:TEMP "funcapp-deploy-$Suffix.zip"
+if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+
+# Read .funcignore patterns
+$ignorePatterns = @()
+$funcIgnorePath = Join-Path $repoRoot '.funcignore'
+if (Test-Path $funcIgnorePath) {
+    $ignorePatterns = Get-Content $funcIgnorePath | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { $_.Trim().TrimEnd('/') }
+}
+
+# Collect files, excluding .funcignore patterns
+$allFiles = Get-ChildItem -Path $repoRoot -Recurse -File
+$filesToInclude = $allFiles | Where-Object {
+    $relativePath = $_.FullName.Substring($repoRoot.Path.Length + 1)
+    $excluded = $false
+    foreach ($pattern in $ignorePatterns) {
+        # Match start of relative path or filename
+        if ($relativePath -like "$pattern*" -or $relativePath -like "*\$pattern*" -or $_.Name -eq $pattern) {
+            $excluded = $true
+            break
+        }
+    }
+    -not $excluded
+}
+
+# Build the zip preserving directory structure
+# Compress-Archive with file list doesn't preserve paths, so use .NET ZipFile
+Add-Type -Assembly 'System.IO.Compression.FileSystem'
+$zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
+foreach ($file in $filesToInclude) {
+    $relativePath = $file.FullName.Substring($repoRoot.Path.Length + 1).Replace('\', '/')
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $relativePath, 'Optimal') | Out-Null
+}
+$zip.Dispose()
+Write-Host "       Package created: $([math]::Round((Get-Item $zipPath).Length / 1KB)) KB" -ForegroundColor Gray
+
 $publishAttempt = 0
 $publishSuccess = $false
 while ($publishAttempt -lt 3 -and -not $publishSuccess) {
     $publishAttempt++
     Write-Host "       Publish attempt $publishAttempt/3..." -ForegroundColor Gray
-    func azure functionapp publish $funcAppName --build remote --python 2>&1 | ForEach-Object { Write-Host "       $_" -ForegroundColor DarkGray }
-    if ($LASTEXITCODE -eq 0) {
+    $prevEAP2 = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    az functionapp deployment source config-zip `
+        --name $funcAppName `
+        --resource-group $ResourceGroup `
+        --src $zipPath `
+        --build-remote true `
+        --output none 2>&1 | ForEach-Object { Write-Host "       $_" -ForegroundColor DarkGray }
+    $deployExitCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEAP2
+    if ($deployExitCode -eq 0) {
         $publishSuccess = $true
     } else {
         Write-Host "       Publish attempt $publishAttempt failed. Waiting 30s before retry..." -ForegroundColor Yellow
         Start-Sleep -Seconds 30
     }
 }
+Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
 Pop-Location
 if (-not $publishSuccess) {
     Write-Error "Code deployment failed after 3 attempts."

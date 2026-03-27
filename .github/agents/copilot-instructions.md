@@ -1,6 +1,6 @@
 ﻿# AgenticRetrieval-AI-Search-Web-Crawler Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2026-03-25
+Auto-generated from all feature plans. Last updated: 2026-03-27
 
 ## Active Technologies
 - Python 3.11 + `azure-search-documents` (>=11.6.0b13 for agentic retrieval), `openai`, `tiktoken` (for token-aware chunking), plus existing deps from Feature 001 (002-search-agentic-retrieval)
@@ -15,6 +15,8 @@ Auto-generated from all feature plans. Last updated: 2026-03-25
 - Python 3.11+ + `rich` (new), Python `logging` module (stdlib), `azure-functions` SDK (008-structured-logging)
 - Bicep (Azure Resource Manager DSL) + Azure CLI (`az`), Bicep CLI (bundled with `az`), Azure Functions Core Tools (`func`) (009-azure-deploy-infra)
 - Azure Blob Storage + Azure Queue Storage (provisioned by Bicep) (009-azure-deploy-infra)
+- Bicep (IaC) + PowerShell (deploy script) + Python 3.11 (app code) + Azure CLI (`az`), Azure Developer CLI (`azd` >= 1.5.0), Bicep CLI (bundled with `az`) (009-azure-deploy-infra)
+- Azure Blob Storage + Azure Queue Storage (provisioned by existing Bicep modules) (009-azure-deploy-infra)
 
 - Python 3.11 + `azure-functions`, `azure-storage-blob`, `azure-identity`, `pydantic`, `httpx`, `markdownify`, `beautifulsoup4` (001-url-markdown-parser)
 
@@ -34,9 +36,9 @@ cd src; pytest; ruff check .
 Python 3.11: Follow standard conventions
 
 ## Recent Changes
+- 009-azure-deploy-infra: Added Bicep (IaC) + PowerShell (deploy script) + Python 3.11 (app code) + Azure CLI (`az`), Azure Developer CLI (`azd` >= 1.5.0), Bicep CLI (bundled with `az`)
 - 009-azure-deploy-infra: Added Bicep (Azure Resource Manager DSL) + Azure CLI (`az`), Bicep CLI (bundled with `az`), Azure Functions Core Tools (`func`)
 - 008-structured-logging: Added Python 3.11+ + `rich` (new), Python `logging` module (stdlib), `azure-functions` SDK
-- 008-structured-logging: Added Python 3.11+ + Python `logging` module (stdlib), `azure-functions` SDK
 
 
 <!-- MANUAL ADDITIONS START -->

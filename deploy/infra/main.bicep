@@ -41,6 +41,12 @@ param foundryProjectName string = '${projectName}project'
 @description('Hosting plan SKU: FC1 (Flex Consumption), Y1 (Consumption), EP1 (Elastic Premium)')
 param hostingPlanSku string = 'FC1'
 
+@description('Embedding deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
+param embeddingSkuName string = 'GlobalStandard'
+
+@description('GPT deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
+param gptSkuName string = 'GlobalStandard'
+
 // ---------------------------------------------------------------------------
 // Resource naming (per research.md R8)
 // ---------------------------------------------------------------------------
@@ -87,7 +93,7 @@ module search 'modules/search.bicep' = {
   }
 }
 
-module openAi 'modules/openai.bicep' = {
+module openAi 'modules/foundry.bicep' = {
   name: 'openai'
   params: {
     location: location
@@ -101,6 +107,8 @@ module openAi 'modules/openai.bicep' = {
     gptDeploymentName: gptDeploymentName
     gptModelName: gptModelName
     gptCapacity: gptCapacity
+    embeddingSkuName: embeddingSkuName
+    gptSkuName: gptSkuName
   }
 }
 

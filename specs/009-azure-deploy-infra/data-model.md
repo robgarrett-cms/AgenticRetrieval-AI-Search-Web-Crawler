@@ -11,14 +11,14 @@
 |-----------|------|---------|-------------|
 | `location` | `string` | `resourceGroup().location` | Azure region for all resources |
 | `projectName` | `string` | `'webcrawler'` | Base name for resource naming convention |
-| `searchSku` | `string` | `'basic'` | AI Search SKU |
+| `searchSku` | `string` | `'standard'` | AI Search SKU |
 | `openAiSku` | `string` | `'S0'` | Azure OpenAI SKU |
 | `embeddingDeploymentName` | `string` | `'text-embedding-3-large'` | Embedding model deployment name |
 | `embeddingModelName` | `string` | `'text-embedding-3-large'` | Embedding model name |
-| `embeddingCapacity` | `int` | `120` | Embedding model TPM (thousands) |
+| `embeddingCapacity` | `int` | `50` | Embedding model TPM (thousands) |
 | `gptDeploymentName` | `string` | `'gpt-4.1'` | GPT model deployment name |
 | `gptModelName` | `string` | `'gpt-4.1'` | GPT model name |
-| `gptCapacity` | `int` | `80` | GPT model TPM (thousands) |
+| `gptCapacity` | `int` | `50` | GPT model TPM (thousands) |
 
 | Output | Type | Description |
 |--------|------|-------------|
@@ -43,6 +43,7 @@
 | Blob Service | `Microsoft.Storage/storageAccounts/blobServices` | Default |
 | Container: url-input | `Microsoft.Storage/storageAccounts/blobServices/containers` | Private access |
 | Container: markdown-output | `Microsoft.Storage/storageAccounts/blobServices/containers` | Private access |
+| Container: deploymentpackage | `Microsoft.Storage/storageAccounts/blobServices/containers` | Private access (Flex Consumption code packages) |
 | Queue Service | `Microsoft.Storage/storageAccounts/queueServices` | Default |
 | Queue: url-processing | `Microsoft.Storage/storageAccounts/queueServices/queues` | For URL fan-out |
 
@@ -93,7 +94,7 @@
 
 ---
 
-### modules/openai.bicep — Azure OpenAI + Model Deployments
+### modules/foundry.bicep — Azure AI Foundry + Model Deployments
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -192,7 +193,7 @@ main.bicep (Bicep deployment)
   ├─→ storage.bicep ──────────→ outputs: storageAccountId, storageAccountName
   ├─→ appinsights.bicep ──────→ outputs: appInsightsConnectionString
   ├─→ search.bicep ───────────→ outputs: searchServiceId, searchEndpoint, searchPrincipalId
-  ├─→ openai.bicep ───────────→ outputs: openAiId, openAiEndpoint
+  ├─→ foundry.bicep ──────────→ outputs: openAiId, openAiEndpoint
   ├─→ functionapp.bicep ──────→ inputs: storage + appinsights + search + openai outputs
   │                             outputs: functionAppPrincipalId, functionAppName
   └─→ rbac.bicep ─────────────→ inputs: all principalIds + all resourceIds
@@ -200,3 +201,38 @@ main.bicep (Bicep deployment)
 deploy.ps1 (post-deployment)
   └─→ az eventgrid ───────────→ creates subscriptions using blob extension key from running Function App
 ```
+
+---
+
+## azd Deploy Artifacts (added 2026-03-27)
+
+### azure.yaml — azd service descriptor
+
+Maps the Function App project to the deployed Azure resource. Used by `azd deploy` to package and deploy code.
+
+| Key | Value | Description |
+|-----|-------|-------------|
+| `name` | `agentic-retrieval-web-crawler` | Project name |
+| `infra.provider` | `bicep` | IaC provider |
+| `infra.path` | `deploy/infra` | Path to Bicep modules (non-standard, not `infra/`) |
+| `infra.module` | `main` | Main Bicep file name |
+| `services.api.project` | `.` | Repo root (where function_app.py lives) |
+| `services.api.language` | `python` | Enables remote build with pip |
+| `services.api.host` | `function` | Azure Functions host (enables .funcignore) |
+| `services.api.resourceName` | `${SERVICE_API_RESOURCE_NAME}` | Set dynamically by deploy.ps1 |
+
+### .funcignore — deploy package exclusions
+
+Controls which files are included in the deployment zip. azd and func both respect this file.
+
+**Excluded** (not packaged): `__azurite*`, `__blobstorage__/`, `__pycache__/`, `deploy/`, `docs/`, `specs/`, `.specify/`, `.git/`, `.github/`, `.vscode/`, `README.md`, `LICENSE`, `.azure/`, `azure.yaml`, `local.settings.json`, `local.settings.sample.json`, `.venv/`, `.venv311/`
+
+**Included** (packaged): `function_app.py`, `host.json`, `requirements.txt`, `managers/`, `models/`, `prompts/`, `services/`
+
+### azd environment variables (set by deploy.ps1)
+
+| Variable | Source | Description |
+|----------|--------|-------------|
+| `AZURE_RESOURCE_GROUP` | deploy.ps1 `-ResourceGroup` param | Target resource group |
+| `AZURE_LOCATION` | deploy.ps1 `-Location` param | Azure region |
+| `SERVICE_API_RESOURCE_NAME` | Bicep output `functionAppName` | Dynamic function app name (e.g., `func-webcrawler-7x2a`) |

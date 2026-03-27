@@ -7,7 +7,8 @@
 
 - Azure CLI installed and logged in (`az login`)
 - Bicep CLI (bundled with Azure CLI >= 2.20)
-- Azure Functions Core Tools v4 (`func`)
+- Azure Functions Core Tools v4 (`func`) — optional, for local development only
+- Azure Developer CLI (`azd`) — optional, for future `azd up` adoption
 - Owner or User Access Administrator role on the target subscription
 - Event Grid resource provider registered (`az provider register --namespace Microsoft.EventGrid`)
 - **For Azure GCC**: GCC runs on commercial Azure infrastructure — same endpoints as commercial (`.azure.com`, `.core.windows.net`). No special cloud configuration needed.
@@ -22,7 +23,7 @@
 
 ```powershell
 # From the repository root:
-.\deploy.ps1 -ResourceGroup "rg-webcrawler" -Location "eastus2"
+.\deploy\deploy.ps1 -ResourceGroup "rg-webcrawler" -Location "eastus2"
 ```
 
 This single script:
@@ -32,14 +33,14 @@ This single script:
 5. Enables SAMI on Function App, AI Search, Azure OpenAI
 6. Creates 7 RBAC role assignments
 7. Configures all 20+ application settings (including GCC-specific endpoints/scopes)
-8. Deploys the Function App code via `func azure functionapp publish --build remote`
+8. Deploys the Function App code via zip deploy (`az functionapp deployment source config-zip`) with remote build
 9. Creates Event Grid subscriptions for blob triggers (post-deploy, after Function App is running)
 
 ### Custom Parameters
 
 ```powershell
 # Commercial Azure
-.\deploy.ps1 `
+.\deploy\deploy.ps1 `
     -ResourceGroup "rg-my-project" `
     -Location "westus2" `
     -ProjectName "myproject" `
@@ -47,7 +48,7 @@ This single script:
     -GptCapacity 120
 
 # Azure GCC (same as commercial — GCC runs on commercial infrastructure)
-.\deploy.ps1 `
+.\deploy\deploy.ps1 `
     -ResourceGroup "rg-my-project" `
     -Location "usgovvirginia" `
     -ProjectName "myproject"
@@ -103,7 +104,7 @@ Watch for blobs appearing in `markdown-output` container, then query.
 ## Teardown (Full Purge)
 
 ```powershell
-.\infra\teardown.ps1 -ResourceGroup "rg-webcrawler" -ProjectName "webcrawler"
+.\deploy\teardown.ps1 -ResourceGroup "rg-webcrawler"
 ```
 
 This script:
