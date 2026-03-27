@@ -128,9 +128,9 @@ module rbac 'modules/rbac.bicep' = {
   params: {
     functionAppPrincipalId: functionApp.outputs.functionAppPrincipalId
     searchPrincipalId: search.outputs.searchPrincipalId
-    storageAccountId: storage.outputs.storageAccountId
-    searchServiceId: search.outputs.searchServiceId
-    openAiId: openAi.outputs.openAiId
+    storageAccountName: storageAccountName
+    searchServiceName: searchServiceName
+    openAiAccountName: openAiAccountName
   }
 }
 
