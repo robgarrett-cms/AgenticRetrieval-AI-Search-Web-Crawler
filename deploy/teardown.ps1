@@ -1,12 +1,12 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  Tear down all resources in an Azure resource group and purge soft-deleted resources.
+  Tear down all resources in an Azure resource group individually, then delete the group.
 
 .DESCRIPTION
-  Discovers all resources in the resource group, deletes the group, and purges
-  any soft-deleted Cognitive Services (Azure OpenAI / AI Foundry) resources.
-  Only requires the resource group name - all other info is auto-discovered.
+  Discovers all resources in the resource group, deletes each one individually
+  with per-resource logging, deletes the resource group, and purges any
+  soft-deleted Cognitive Services (Azure OpenAI / AI Foundry) resources.
 
 .PARAMETER ResourceGroup
   Azure resource group to delete.
@@ -18,7 +18,7 @@
 param(
     [Parameter(Mandatory)][string]$ResourceGroup
 )
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Cyan
@@ -37,69 +37,109 @@ if ($rgExists -ne 'true') {
 
 # --- Step 2: Discover resources ---
 Write-Host "[1/4] Discovering resources..." -ForegroundColor Yellow
-$resources = az resource list --resource-group $ResourceGroup --query "[].{name:name, type:type, location:location}" --output json 2>$null | ConvertFrom-Json
+$resources = az resource list --resource-group $ResourceGroup --query "[].{name:name, type:type, id:id, location:location}" --output json 2>$null | ConvertFrom-Json
 
-if ($resources) {
+if (-not $resources -or $resources.Count -eq 0) {
+    Write-Host "       No resources found in resource group." -ForegroundColor Gray
+} else {
     Write-Host "       Found $($resources.Count) resources:" -ForegroundColor Gray
     foreach ($r in $resources) {
         $shortType = ($r.type -split '/')[-1]
         Write-Host "       - $($r.name) [$shortType]" -ForegroundColor Gray
     }
-} else {
-    Write-Host "       No resources found in resource group." -ForegroundColor Gray
 }
 
-# Remember Cognitive Services accounts for soft-delete purge
-$cogAccounts = $resources | Where-Object { $_.type -eq 'Microsoft.CognitiveServices/accounts' }
-$rgLocation = (az group show --name $ResourceGroup --query location --output tsv 2>$null)
+# Remember Cognitive Services accounts for soft-delete purge later
+$cogAccounts = $resources | Where-Object { $_.type -like 'Microsoft.CognitiveServices/accounts' }
 
-# --- Step 3: Delete resource group ---
+# --- Step 3: Delete resources individually ---
 Write-Host ""
-Write-Host "[2/4] Deleting resource group '$ResourceGroup'..." -ForegroundColor Yellow
+Write-Host "[2/4] Deleting resources individually..." -ForegroundColor Yellow
+
+if ($resources -and $resources.Count -gt 0) {
+    # Delete order: Event Grid subs first, then apps, then plans, then data stores last
+    # This avoids dependency errors
+    $deleteOrder = @(
+        'Microsoft.EventGrid/systemTopics'
+        'Microsoft.Web/sites'
+        'Microsoft.Web/serverfarms'
+        'Microsoft.CognitiveServices/accounts/projects'
+        'Microsoft.CognitiveServices/accounts/deployments'
+        'Microsoft.CognitiveServices/accounts'
+        'Microsoft.Search/searchServices'
+        'Microsoft.Insights/components'
+        'Microsoft.OperationalInsights/workspaces'
+        'Microsoft.Storage/storageAccounts'
+    )
+
+    # Sort resources by delete order, unmatched types go last
+    $sortedResources = $resources | Sort-Object {
+        $type = $_.type
+        $idx = $deleteOrder.IndexOf($type)
+        if ($idx -ge 0) { $idx } else { 999 }
+    }
+
+    foreach ($r in $sortedResources) {
+        $shortType = ($r.type -split '/')[-1]
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        Write-Host "       Deleting $($r.name) [$shortType]..." -ForegroundColor Gray -NoNewline
+
+        az resource delete --ids $r.id --output none 2>$null
+        $sw.Stop()
+
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host " deleted ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+        } else {
+            Write-Host " failed (will be cleaned up with RG)" -ForegroundColor Yellow
+        }
+    }
+}
+
+# --- Step 4: Delete resource group ---
+Write-Host ""
+Write-Host "[3/4] Deleting resource group '$ResourceGroup'..." -ForegroundColor Yellow
 az group delete --name $ResourceGroup --yes --no-wait
-Write-Host "       Deletion initiated."
+Write-Host "       Deletion initiated. Waiting..."
 
-# --- Step 3: Wait for deletion ---
-Write-Host ""
-Write-Host "[3/4] Waiting for deletion to complete..." -ForegroundColor Yellow
 $maxWait = 600
 $waited = 0
 while ($waited -lt $maxWait) {
     $exists = az group exists --name $ResourceGroup --output tsv
     if ($exists -eq 'false') {
-        Write-Host "       Resource group deleted. ($waited s)" -ForegroundColor Green
+        Write-Host "       + Resource group deleted ($waited s)" -ForegroundColor Green
         break
     }
     Start-Sleep -Seconds 15
     $waited += 15
-    Write-Host "       Waiting... ($waited/$maxWait s)" -ForegroundColor Gray
+    if ($waited % 60 -eq 0) {
+        Write-Host "       Waiting... ($waited/$maxWait s)" -ForegroundColor Gray
+    }
 }
 if ($waited -ge $maxWait) {
     Write-Warning "Resource group deletion did not complete within ${maxWait}s. It may still be deleting."
 }
 
-# --- Step 4: Purge soft-deleted Cognitive Services ---
+# --- Step 5: Purge soft-deleted Cognitive Services ---
 Write-Host ""
-Write-Host "[4/4] Purging soft-deleted Cognitive Services resources..." -ForegroundColor Yellow
+Write-Host "[4/4] Purging soft-deleted Cognitive Services..." -ForegroundColor Yellow
 
 if ($cogAccounts -and $cogAccounts.Count -gt 0) {
     foreach ($acct in $cogAccounts) {
-        # Find the soft-deleted resource to get its actual location
         $deletedJson = az cognitiveservices account list-deleted --query "[?name=='$($acct.name)'] | [0]" --output json 2>$null
         $deleted = if ($deletedJson) { $deletedJson | ConvertFrom-Json } else { $null }
 
         if ($deleted) {
             $purgeLocation = $deleted.location
-            Write-Host "       Purging '$($acct.name)' in $purgeLocation..." -ForegroundColor Gray
-            try {
-                az cognitiveservices account purge `
-                    --name $acct.name `
-                    --resource-group $ResourceGroup `
-                    --location $purgeLocation `
-                    --output none 2>$null
-                Write-Host "       + $($acct.name) purged" -ForegroundColor Green
-            } catch {
-                Write-Host "       ! $($acct.name) purge failed - may need manual cleanup" -ForegroundColor Yellow
+            Write-Host "       Purging '$($acct.name)' in $purgeLocation..." -ForegroundColor Gray -NoNewline
+            az cognitiveservices account purge `
+                --name $acct.name `
+                --resource-group $ResourceGroup `
+                --location $purgeLocation `
+                --output none 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host " purged" -ForegroundColor Green
+            } else {
+                Write-Host " failed (may need manual purge)" -ForegroundColor Yellow
             }
         } else {
             Write-Host "       $($acct.name) not found in soft-deleted list. Skipping." -ForegroundColor Gray
