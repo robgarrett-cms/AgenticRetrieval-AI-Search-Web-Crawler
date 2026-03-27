@@ -18,7 +18,10 @@ def _get_blob_service_client() -> BlobServiceClient:
     global _blob_service_client
     if _blob_service_client is None:
         account_name = os.environ["STORAGE_ACCOUNT_NAME"]
-        account_url = f"https://{account_name}.blob.core.windows.net"
+        account_url = os.environ.get(
+            "STORAGE_BLOB_ENDPOINT",
+            f"https://{account_name}.blob.core.windows.net",
+        )
         _blob_service_client = BlobServiceClient(account_url, credential=_credential)
     return _blob_service_client
 
@@ -82,7 +85,10 @@ def enqueue_url_messages(messages: list[dict]) -> int:
     """
     account_name = os.environ["STORAGE_ACCOUNT_NAME"]
     queue_name = os.environ.get("URL_QUEUE_NAME", "url-processing")
-    account_url = f"https://{account_name}.queue.core.windows.net"
+    account_url = os.environ.get(
+        "STORAGE_QUEUE_ENDPOINT",
+        f"https://{account_name}.queue.core.windows.net",
+    )
 
     queue_client = QueueClient(account_url, queue_name, credential=_credential)
     try:

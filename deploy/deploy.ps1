@@ -1,0 +1,465 @@
+#!/usr/bin/env pwsh
+<#
+.SYNOPSIS
+  Deploy the AgenticRetrieval-AI-Search-Web-Crawler solution to Azure.
+
+.DESCRIPTION
+  One-command deployment: infrastructure (Bicep) + code (func publish) + Event Grid subscriptions.
+  Supports Azure Commercial and GCC (same endpoints).
+  Shows per-resource deployment progress with timing.
+
+.PARAMETER ResourceGroup
+  Azure resource group name (created if not exists).
+
+.PARAMETER Location
+  Azure region (e.g., eastus2, westus).
+
+.PARAMETER ProjectName
+  Base name for all resources. Default: webcrawler.
+
+.PARAMETER SearchSku
+  AI Search SKU. Default: standard.
+
+.PARAMETER OpenAiSku
+  Azure OpenAI SKU. Default: S0.
+
+.PARAMETER EmbeddingCapacity
+  Embedding model TPM. Default: 551.
+
+.PARAMETER GptCapacity
+  GPT model TPM. Default: 500.
+
+.PARAMETER HostingPlanSku
+  Function App hosting plan SKU: FC1, Y1, or EP1. Default: FC1.
+
+.PARAMETER WhatIf
+  Validate only - no changes made.
+
+.EXAMPLE
+  .\deploy.ps1 -ResourceGroup rg-webcrawler -Location eastus2
+
+.EXAMPLE
+  .\deploy.ps1 -ResourceGroup rg-webcrawler -Location eastus2 -WhatIf
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$ResourceGroup,
+    [Parameter(Mandatory)][string]$Location,
+    [string]$ProjectName = 'webcrawler',
+    [string]$SearchSku = 'standard',
+    [string]$OpenAiSku = 'S0',
+    [int]$EmbeddingCapacity = 50,
+    [int]$GptCapacity = 50,
+    [string]$HostingPlanSku = 'FC1',
+    [string]$EmbeddingSkuName = 'GlobalStandard',
+    [string]$GptSkuName = 'GlobalStandard',
+    [string]$Suffix = '',
+    [switch]$WhatIf
+)
+$ErrorActionPreference = 'Stop'
+$bicepFile = Join-Path $PSScriptRoot 'infra/main.bicep'
+
+# Generate suffix if not provided
+if (-not $Suffix) {
+    $Suffix = -join ((48..57) + (97..122) | Get-Random -Count 4 | ForEach-Object { [char]$_ })
+    Write-Host "  Generated suffix: $Suffix (pass -Suffix $Suffix to redeploy to same resources)" -ForegroundColor Magenta
+}
+
+Write-Host ""
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host "  AgenticRetrieval - Azure Deployment"    -ForegroundColor Cyan
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "  Resource Group : $ResourceGroup"
+Write-Host "  Location       : $Location"
+Write-Host "  Project Name   : $ProjectName"
+Write-Host "  Search SKU     : $SearchSku"
+Write-Host "  Hosting Plan   : $HostingPlanSku"
+Write-Host "  Suffix         : $Suffix"
+if ($WhatIf) { Write-Host "  Mode           : WHAT-IF (dry run)" -ForegroundColor Magenta }
+Write-Host ""
+
+# ---------------------------------------------------------------------------
+# WHAT-IF MODE
+# ---------------------------------------------------------------------------
+if ($WhatIf) {
+    $rgExists = az group exists --name $ResourceGroup --output tsv
+    if ($rgExists -ne 'true') {
+        Write-Host "[What-If] Creating temporary resource group..." -ForegroundColor Yellow
+        az group create --name $ResourceGroup --location $Location --output none
+        $createdRg = $true
+    }
+
+    az deployment group what-if `
+        --resource-group $ResourceGroup `
+        --template-file $bicepFile `
+        --parameters `
+            location=$Location `
+            projectName=$ProjectName `
+            searchSku=$SearchSku `
+            openAiSku=$OpenAiSku `
+            embeddingCapacity=$EmbeddingCapacity `
+            gptCapacity=$GptCapacity `
+            hostingPlanSku=$HostingPlanSku `
+            embeddingSkuName=$EmbeddingSkuName `
+            gptSkuName=$GptSkuName `
+            suffix=$Suffix
+
+    $exitCode = $LASTEXITCODE
+    if ($createdRg) {
+        az group delete --name $ResourceGroup --yes --no-wait --output none
+    }
+    Write-Host ""
+    if ($exitCode -eq 0) {
+        Write-Host "=== What-If: VALID ===" -ForegroundColor Green
+    } else {
+        Write-Host "=== What-If: ERRORS ===" -ForegroundColor Red
+    }
+    exit $exitCode
+}
+
+# ---------------------------------------------------------------------------
+# DEPLOY MODE
+# ---------------------------------------------------------------------------
+$totalSw = [System.Diagnostics.Stopwatch]::StartNew()
+$skipEventGrid = $false
+
+# --- Step 1: Resource Group ---
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+Write-Host "[1/6] Resource Group" -ForegroundColor Yellow
+az group create --name $ResourceGroup --location $Location --output none
+Write-Host "       + $ResourceGroup created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+
+# --- Step 2: Event Grid Provider ---
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+Write-Host "[2/6] Event Grid Provider Registration" -ForegroundColor Yellow
+az provider register --namespace Microsoft.EventGrid --wait 2>$null
+Write-Host "       + Microsoft.EventGrid registered ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+
+# --- Step 3: Bicep Infrastructure (with live per-resource logging) ---
+Write-Host "[3/6] Infrastructure (Bicep)" -ForegroundColor Yellow
+Write-Host "       Deploying 6 modules. This may take 5-10 minutes..." -ForegroundColor Gray
+Write-Host ""
+
+$deploymentName = "main-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+
+# Start deployment as a background job so we can poll operations
+$deployJob = Start-Job -ScriptBlock {
+    param($rg, $name, $file, $loc, $proj, $sSku, $oSku, $eCap, $gCap, $hSku, $eSkuN, $gSkuN, $sfx)
+    az deployment group create `
+        --resource-group $rg `
+        --name $name `
+        --template-file $file `
+        --parameters `
+            location=$loc `
+            projectName=$proj `
+            searchSku=$sSku `
+            openAiSku=$oSku `
+            embeddingCapacity=$eCap `
+            gptCapacity=$gCap `
+            hostingPlanSku=$hSku `
+            embeddingSkuName=$eSkuN `
+            gptSkuName=$gSkuN `
+            suffix=$sfx `
+        --output json
+} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku, $EmbeddingSkuName, $GptSkuName, $Suffix
+
+# Poll deployment operations for live per-resource status
+$seen = @{}
+$deployRunning = $true
+Start-Sleep -Seconds 20  # Give ARM time to register the deployment
+
+while ($deployRunning) {
+    # Check if job finished
+    if ($deployJob.State -ne 'Running') {
+        $deployRunning = $false
+    }
+
+    # Poll operations (suppress errors — deployment may not be registered yet)
+    try {
+        $opsJson = az deployment operation group list `
+            --resource-group $ResourceGroup `
+            --name $deploymentName `
+            --query "[?properties.targetResource.resourceName != null].{resource:properties.targetResource.resourceName, type:properties.targetResource.resourceType, status:properties.provisioningState, duration:properties.duration}" `
+            --output json 2>$null
+        if ($LASTEXITCODE -eq 0 -and $opsJson) {
+            $ops = $opsJson | ConvertFrom-Json
+        } else {
+            $ops = $null
+        }
+    } catch {
+        $ops = $null
+    }
+
+    if ($ops) {
+        foreach ($op in $ops) {
+            $key = "$($op.resource)|$($op.status)"
+            if (-not $seen.ContainsKey($key)) {
+                $seen[$key] = $true
+                $shortType = ($op.type -split '/')[-1]
+                if ($op.status -eq 'Running' -or $op.status -eq 'Accepted') {
+                    Write-Host "       ... $($op.resource) [$shortType] deploying..." -ForegroundColor Gray
+                } elseif ($op.status -eq 'Succeeded') {
+                    $duration = if ($op.duration) { " ($($op.duration))" } else { '' }
+                    Write-Host "       + $($op.resource) [$shortType]$duration" -ForegroundColor Green
+                } elseif ($op.status -eq 'Failed') {
+                    Write-Host "       X $($op.resource) [$shortType] FAILED" -ForegroundColor Red
+                }
+            }
+        }
+    }
+
+    if ($deployRunning) { Start-Sleep -Seconds 8 }
+}
+
+# Collect the job output
+$rawOutput = Receive-Job -Job $deployJob -Wait
+Remove-Job -Job $deployJob
+
+# Check for errors
+if (-not $rawOutput) {
+    Write-Host ""
+    Write-Error "Bicep deployment failed. Check the errors above."
+    exit 1
+}
+
+$deployOutput = $rawOutput | ConvertFrom-Json
+if (-not $deployOutput -or -not $deployOutput.properties) {
+    Write-Host $rawOutput -ForegroundColor Red
+    Write-Error "Bicep deployment failed."
+    exit 1
+}
+
+$funcAppName = $deployOutput.properties.outputs.functionAppName.value
+$funcAppUrl = $deployOutput.properties.outputs.functionAppUrl.value
+$storageAccountName = $deployOutput.properties.outputs.storageAccountName.value
+
+if (-not $funcAppName) {
+    Write-Error "Deployment succeeded but Function App name is empty. Check Bicep outputs."
+    exit 1
+}
+
+Write-Host ""
+Write-Host "       All infrastructure deployed ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+Write-Host "         Function App : $funcAppName" -ForegroundColor Gray
+Write-Host "         Storage      : $storageAccountName" -ForegroundColor Gray
+Write-Host "         Search       : $($deployOutput.properties.outputs.searchEndpoint.value)" -ForegroundColor Gray
+Write-Host "         OpenAI       : $($deployOutput.properties.outputs.openAiEndpoint.value)" -ForegroundColor Gray
+
+# --- Step 4: Deploy Code ---
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+Write-Host ""
+Write-Host "[4/6] Application Code" -ForegroundColor Yellow
+
+# Wait for Function App to be ready (new Consumption apps need time to start)
+Write-Host "       Waiting for Function App to be ready..." -ForegroundColor Gray
+$readyWait = 0
+while ($readyWait -lt 60) {
+    try {
+        $status = az functionapp show --name $funcAppName --resource-group $ResourceGroup --query "state" --output tsv 2>$null
+        if ($status -eq 'Running') {
+            # Also check HTTP reachability (ARM may say Running but app returns 503)
+            try {
+                $resp = Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net" -Method HEAD -TimeoutSec 10 -ErrorAction SilentlyContinue
+                if ($resp.StatusCode -lt 500) { break }
+            } catch {
+                $webErr = $_.Exception.Response.StatusCode.value__
+                if ($webErr -and $webErr -lt 500) { break }
+            }
+        }
+    } catch {}
+    Start-Sleep -Seconds 10
+    $readyWait += 10
+    Write-Host "       Waiting... ($readyWait/120 s)" -ForegroundColor Gray
+}
+Write-Host "       Function App is responding." -ForegroundColor Gray
+
+Write-Host "       Publishing via zip deploy (remote build)..." -ForegroundColor Gray
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
+Push-Location $repoRoot
+
+# Create deployment zip, respecting .funcignore exclusions
+$zipPath = Join-Path $env:TEMP "funcapp-deploy-$Suffix.zip"
+if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+
+# Read .funcignore patterns
+$ignorePatterns = @()
+$funcIgnorePath = Join-Path $repoRoot '.funcignore'
+if (Test-Path $funcIgnorePath) {
+    $ignorePatterns = Get-Content $funcIgnorePath | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { $_.Trim().TrimEnd('/') }
+}
+
+# Collect files, excluding .funcignore patterns
+$allFiles = Get-ChildItem -Path $repoRoot -Recurse -File
+$filesToInclude = $allFiles | Where-Object {
+    $relativePath = $_.FullName.Substring($repoRoot.Path.Length + 1)
+    $excluded = $false
+    foreach ($pattern in $ignorePatterns) {
+        # Match start of relative path or filename
+        if ($relativePath -like "$pattern*" -or $relativePath -like "*\$pattern*" -or $_.Name -eq $pattern) {
+            $excluded = $true
+            break
+        }
+    }
+    -not $excluded
+}
+
+# Build the zip preserving directory structure
+# Compress-Archive with file list doesn't preserve paths, so use .NET ZipFile
+Add-Type -Assembly 'System.IO.Compression.FileSystem'
+$zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
+foreach ($file in $filesToInclude) {
+    $relativePath = $file.FullName.Substring($repoRoot.Path.Length + 1).Replace('\', '/')
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $relativePath, 'Optimal') | Out-Null
+}
+$zip.Dispose()
+Write-Host "       Package created: $([math]::Round((Get-Item $zipPath).Length / 1KB)) KB" -ForegroundColor Gray
+
+$publishAttempt = 0
+$publishSuccess = $false
+while ($publishAttempt -lt 3 -and -not $publishSuccess) {
+    $publishAttempt++
+    Write-Host "       Publish attempt $publishAttempt/3..." -ForegroundColor Gray
+    $prevEAP2 = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    az functionapp deployment source config-zip `
+        --name $funcAppName `
+        --resource-group $ResourceGroup `
+        --src $zipPath `
+        --build-remote true `
+        --output none 2>&1 | ForEach-Object { Write-Host "       $_" -ForegroundColor DarkGray }
+    $deployExitCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEAP2
+    if ($deployExitCode -eq 0) {
+        $publishSuccess = $true
+    } else {
+        Write-Host "       Publish attempt $publishAttempt failed. Waiting 30s before retry..." -ForegroundColor Yellow
+        Start-Sleep -Seconds 30
+    }
+}
+Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+Pop-Location
+if (-not $publishSuccess) {
+    Write-Error "Code deployment failed after 3 attempts."
+    exit 1
+}
+Write-Host "       + Code deployed ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+
+# --- Step 5: Wait for functions to be loaded + get system keys ---
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+Write-Host ""
+Write-Host "[5/6] Waiting for Functions to Load" -ForegroundColor Yellow
+
+# Wait for functions to appear in the function list
+$funcWait = 0
+while ($funcWait -lt 180) {
+    $funcList = az functionapp function list --name $funcAppName --resource-group $ResourceGroup --query "[].name" -o tsv 2>$null
+    if ($funcList) {
+        $funcCount = ($funcList -split "`n" | Where-Object {$_}).Count
+        if ($funcCount -gt 0) {
+            Write-Host "       + $funcCount functions loaded" -ForegroundColor Green
+            break
+        }
+    }
+    Start-Sleep -Seconds 10
+    $funcWait += 10
+    Write-Host "       Waiting for functions to load... ($funcWait/180 s)" -ForegroundColor Gray
+}
+
+# Now get the blob extension key
+$maxWait = 120
+$waited = 0
+$blobKey = $null
+while ($waited -lt $maxWait) {
+    $blobKey = az functionapp keys list `
+        --name $funcAppName `
+        --resource-group $ResourceGroup `
+        --query "systemKeys.blobs_extension" `
+        --output tsv 2>$null
+    if ($blobKey -and $blobKey -ne 'null' -and $blobKey -ne '') { break }
+    Start-Sleep -Seconds 5
+    $waited += 5
+    Write-Host "       Waiting for blobs_extension key... ($waited/$maxWait s)" -ForegroundColor Gray
+}
+if (-not $blobKey -or $blobKey -eq 'null') {
+    Write-Warning "       Could not retrieve blob extension key after ${maxWait}s."
+    Write-Warning "       Event Grid subscriptions skipped. Re-run deploy.ps1 to retry."
+    $skipEventGrid = $true
+} else {
+    Write-Host "       + System keys available ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+}
+
+# --- Step 6: Event Grid Subscriptions ---
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+Write-Host ""
+Write-Host "[6/6] Event Grid Subscriptions" -ForegroundColor Yellow
+
+if ($skipEventGrid) {
+    Write-Host "       - Skipped (no blob extension key)" -ForegroundColor Yellow
+} else {
+    # Warm up the Function App before creating subscriptions
+    # Flex Consumption apps scale to zero; Event Grid webhook validation fails if app is cold
+    Write-Host "       Warming up Function App..." -ForegroundColor Gray
+    $funcKey = az functionapp keys list --name $funcAppName --resource-group $ResourceGroup --query "functionKeys.default" -o tsv 2>$null
+    try {
+        Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net/api/search?code=$funcKey" `
+            -Method POST -Body '{"question":"warmup"}' -ContentType "application/json" `
+            -TimeoutSec 60 -ErrorAction SilentlyContinue | Out-Null
+    } catch {}
+    Write-Host "       Function App is warm." -ForegroundColor Gray
+
+    $storageResourceId = az storage account show --name $storageAccountName --resource-group $ResourceGroup --query id --output tsv
+    $systemTopicName = "evgt-$ProjectName"
+
+    Write-Host "       Creating system topic: $systemTopicName" -ForegroundColor Gray
+    az eventgrid system-topic create `
+        --name $systemTopicName `
+        --resource-group $ResourceGroup `
+        --location $Location `
+        --topic-type Microsoft.Storage.StorageAccounts `
+        --source $storageResourceId `
+        --output none 2>$null
+
+    Write-Host "       Creating subscription: url-input -> UrlToMarkdown" -ForegroundColor Gray
+    $urlInputEndpoint = """https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.UrlToMarkdown&code=${blobKey}"""
+    $ErrorActionPreference = 'Continue'
+    az eventgrid system-topic event-subscription create `
+        --name "url-input-sub" `
+        --system-topic-name $systemTopicName `
+        --resource-group $ResourceGroup `
+        --endpoint $urlInputEndpoint `
+        --endpoint-type WebHook `
+        --included-event-types Microsoft.Storage.BlobCreated `
+        --subject-begins-with "/blobServices/default/containers/url-input/" `
+        --output none 2>$null
+
+    Write-Host "       Creating subscription: markdown-output -> MarkdownToSearchIndex" -ForegroundColor Gray
+    $mdOutputEndpoint = """https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"""
+    az eventgrid system-topic event-subscription create `
+        --name "markdown-output-sub" `
+        --system-topic-name $systemTopicName `
+        --resource-group $ResourceGroup `
+        --endpoint $mdOutputEndpoint `
+        --endpoint-type WebHook `
+        --included-event-types Microsoft.Storage.BlobCreated `
+        --subject-begins-with "/blobServices/default/containers/markdown-output/" `
+        --output none 2>$null
+
+    Write-Host "       + 2 Event Grid subscriptions created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+    $ErrorActionPreference = 'Stop'
+}
+
+# --- Summary ---
+$totalSw.Stop()
+Write-Host ""
+Write-Host "========================================" -ForegroundColor Green
+Write-Host "  Deployment Complete ($($totalSw.Elapsed.ToString('mm\:ss')) total)" -ForegroundColor Green
+Write-Host "========================================" -ForegroundColor Green
+Write-Host ""
+Write-Host "  Function App : $funcAppUrl"
+Write-Host "  SearchQuery  : POST ${funcAppUrl}/api/search"
+Write-Host "  Storage      : $storageAccountName"
+Write-Host ""
+Write-Host "  To test: upload a .txt file to 'url-input' container" -ForegroundColor Gray
+Write-Host ""

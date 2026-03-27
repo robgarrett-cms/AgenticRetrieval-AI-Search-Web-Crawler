@@ -1,0 +1,154 @@
+// ---------------------------------------------------------------------------
+// main.bicep — Orchestrator for all infrastructure modules
+// ---------------------------------------------------------------------------
+
+@description('Azure region for all resources')
+param location string = resourceGroup().location
+
+@description('Base name for resource naming convention')
+param projectName string = 'webcrawler'
+
+@description('AI Search SKU')
+param searchSku string = 'standard'
+
+@description('Azure OpenAI SKU')
+param openAiSku string = 'S0'
+
+@description('Embedding model deployment name')
+param embeddingDeploymentName string = 'text-embedding-3-large'
+
+@description('Embedding model name')
+param embeddingModelName string = 'text-embedding-3-large'
+
+@description('Embedding model TPM capacity')
+param embeddingCapacity int = 50
+
+@description('GPT model deployment name')
+param gptDeploymentName string = 'gpt-4.1'
+
+@description('GPT model name')
+param gptModelName string = 'gpt-4.1'
+
+@description('GPT model TPM capacity')
+param gptCapacity int = 50
+
+@description('Cognitive Services account kind: OpenAI or AIServices (AI Foundry)')
+param accountKind string = 'AIServices'
+
+@description('AI Foundry project name')
+param foundryProjectName string = '${projectName}project'
+
+@description('Hosting plan SKU: FC1 (Flex Consumption), Y1 (Consumption), EP1 (Elastic Premium)')
+param hostingPlanSku string = 'FC1'
+
+@description('Embedding deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
+param embeddingSkuName string = 'GlobalStandard'
+
+@description('GPT deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
+param gptSkuName string = 'GlobalStandard'
+
+// ---------------------------------------------------------------------------
+// Resource naming (per research.md R8)
+// ---------------------------------------------------------------------------
+@description('4-char suffix for resource names. Auto-generated if not provided.')
+param suffix string = take(uniqueString(utcNow()), 4)
+
+// Storage account names: 3-24 chars, lowercase alphanumeric only (no hyphens)
+var cleanProjectName = replace(projectName, '-', '')
+var storageAccountName = toLower('st${take(cleanProjectName, 16)}${suffix}')
+var functionAppName = 'func-${projectName}-${suffix}'
+var appServicePlanName = 'asp-${projectName}-${suffix}'
+var searchServiceName = 'srch-${projectName}-${suffix}'
+var openAiAccountName = 'oai-${projectName}-${suffix}'
+var appInsightsName = 'appi-${projectName}-${suffix}'
+var logAnalyticsName = 'log-${projectName}-${suffix}'
+
+// ---------------------------------------------------------------------------
+// Module deployments — implicit dependencies via output→input wiring
+// ---------------------------------------------------------------------------
+
+module storage 'modules/storage.bicep' = {
+  name: 'storage'
+  params: {
+    location: location
+    storageAccountName: storageAccountName
+  }
+}
+
+module appInsights 'modules/appinsights.bicep' = {
+  name: 'appinsights'
+  params: {
+    location: location
+    logAnalyticsName: logAnalyticsName
+    appInsightsName: appInsightsName
+  }
+}
+
+module search 'modules/search.bicep' = {
+  name: 'search'
+  params: {
+    location: location
+    searchServiceName: searchServiceName
+    sku: searchSku
+  }
+}
+
+module openAi 'modules/foundry.bicep' = {
+  name: 'openai'
+  params: {
+    location: location
+    openAiAccountName: openAiAccountName
+    sku: openAiSku
+    accountKind: accountKind
+    projectName: foundryProjectName
+    embeddingDeploymentName: embeddingDeploymentName
+    embeddingModelName: embeddingModelName
+    embeddingCapacity: embeddingCapacity
+    gptDeploymentName: gptDeploymentName
+    gptModelName: gptModelName
+    gptCapacity: gptCapacity
+    embeddingSkuName: embeddingSkuName
+    gptSkuName: gptSkuName
+  }
+}
+
+module functionApp 'modules/functionapp.bicep' = {
+  name: 'functionapp'
+  params: {
+    location: location
+    functionAppName: functionAppName
+    appServicePlanName: appServicePlanName
+    hostingPlanSku: hostingPlanSku
+    storageAccountName: storage.outputs.storageAccountName
+    storageConnectionString: storage.outputs.connectionString
+    storageBlobEndpoint: storage.outputs.blobEndpoint
+    storageQueueEndpoint: storage.outputs.queueEndpoint
+    appInsightsConnectionString: appInsights.outputs.appInsightsConnectionString
+    searchEndpoint: search.outputs.searchEndpoint
+    openAiEndpoint: openAi.outputs.openAiEndpoint
+    embeddingDeploymentName: embeddingDeploymentName
+    embeddingModelName: embeddingModelName
+    gptDeploymentName: gptDeploymentName
+    gptModelName: gptModelName
+  }
+}
+
+module rbac 'modules/rbac.bicep' = {
+  name: 'rbac'
+  params: {
+    functionAppPrincipalId: functionApp.outputs.functionAppPrincipalId
+    searchPrincipalId: search.outputs.searchPrincipalId
+    storageAccountName: storageAccountName
+    searchServiceName: searchServiceName
+    openAiAccountName: openAiAccountName
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Outputs
+// ---------------------------------------------------------------------------
+output functionAppName string = functionApp.outputs.functionAppName
+output functionAppUrl string = functionApp.outputs.functionAppUrl
+output storageAccountName string = storage.outputs.storageAccountName
+output searchEndpoint string = search.outputs.searchEndpoint
+output openAiEndpoint string = openAi.outputs.openAiEndpoint

@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+name: agentic-retrieval-web-crawler
+metadata:
+  template: agentic-retrieval-web-crawler@0.0.1
+infra:
+  provider: bicep
+  path: deploy/infra
+  module: main
+services:
+  api:
+    project: .
+    language: python
+    host: function
+    resourceName: ${SERVICE_API_RESOURCE_NAME}
