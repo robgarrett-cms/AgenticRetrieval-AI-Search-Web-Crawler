@@ -335,6 +335,17 @@ Write-Host "[6/6] Event Grid Subscriptions" -ForegroundColor Yellow
 if ($skipEventGrid) {
     Write-Host "       - Skipped (no blob extension key)" -ForegroundColor Yellow
 } else {
+    # Warm up the Function App before creating subscriptions
+    # Flex Consumption apps scale to zero; Event Grid webhook validation fails if app is cold
+    Write-Host "       Warming up Function App..." -ForegroundColor Gray
+    $funcKey = az functionapp keys list --name $funcAppName --resource-group $ResourceGroup --query "functionKeys.default" -o tsv 2>$null
+    try {
+        Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net/api/search?code=$funcKey" `
+            -Method POST -Body '{"question":"warmup"}' -ContentType "application/json" `
+            -TimeoutSec 60 -ErrorAction SilentlyContinue | Out-Null
+    } catch {}
+    Write-Host "       Function App is warm." -ForegroundColor Gray
+
     $storageResourceId = az storage account show --name $storageAccountName --resource-group $ResourceGroup --query id --output tsv
     $systemTopicName = "evgt-$ProjectName"
 
