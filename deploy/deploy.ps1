@@ -51,10 +51,17 @@ param(
     [int]$EmbeddingCapacity = 350,
     [int]$GptCapacity = 200,
     [string]$HostingPlanSku = 'FC1',
+    [string]$Suffix = '',
     [switch]$WhatIf
 )
 $ErrorActionPreference = 'Stop'
 $bicepFile = Join-Path $PSScriptRoot 'infra/main.bicep'
+
+# Generate suffix if not provided
+if (-not $Suffix) {
+    $Suffix = -join ((48..57) + (97..122) | Get-Random -Count 4 | ForEach-Object { [char]$_ })
+    Write-Host "  Generated suffix: $Suffix (pass -Suffix $Suffix to redeploy to same resources)" -ForegroundColor Magenta
+}
 
 Write-Host ""
 Write-Host "========================================" -ForegroundColor Cyan
@@ -66,6 +73,7 @@ Write-Host "  Location       : $Location"
 Write-Host "  Project Name   : $ProjectName"
 Write-Host "  Search SKU     : $SearchSku"
 Write-Host "  Hosting Plan   : $HostingPlanSku"
+Write-Host "  Suffix         : $Suffix"
 if ($WhatIf) { Write-Host "  Mode           : WHAT-IF (dry run)" -ForegroundColor Magenta }
 Write-Host ""
 
@@ -90,7 +98,8 @@ if ($WhatIf) {
             openAiSku=$OpenAiSku `
             embeddingCapacity=$EmbeddingCapacity `
             gptCapacity=$GptCapacity `
-            hostingPlanSku=$HostingPlanSku
+            hostingPlanSku=$HostingPlanSku `
+            suffix=$Suffix
 
     $exitCode = $LASTEXITCODE
     if ($createdRg) {
@@ -133,7 +142,7 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 # Start deployment as a background job so we can poll operations
 $deployJob = Start-Job -ScriptBlock {
-    param($rg, $name, $file, $loc, $proj, $sSku, $oSku, $eCap, $gCap, $hSku)
+    param($rg, $name, $file, $loc, $proj, $sSku, $oSku, $eCap, $gCap, $hSku, $sfx)
     az deployment group create `
         --resource-group $rg `
         --name $name `
@@ -146,8 +155,9 @@ $deployJob = Start-Job -ScriptBlock {
             embeddingCapacity=$eCap `
             gptCapacity=$gCap `
             hostingPlanSku=$hSku `
+            suffix=$sfx `
         --output json
-} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku
+} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku, $Suffix
 
 # Poll deployment operations for live per-resource status
 $seen = @{}

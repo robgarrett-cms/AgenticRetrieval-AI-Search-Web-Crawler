@@ -15,18 +15,24 @@
 .PARAMETER Location
   Azure region where resources were deployed (required for purge command).
 
+.PARAMETER Suffix
+  4-char suffix used during deployment. If provided, used for OpenAI resource name.
+
 .EXAMPLE
   .\teardown.ps1 -ResourceGroup rg-webcrawler -ProjectName webcrawler -Location eastus2
+.EXAMPLE
+  .\teardown.ps1 -ResourceGroup rg-webcrawler -ProjectName webcrawler -Location eastus2 -Suffix ab12
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ResourceGroup,
     [Parameter(Mandatory)][string]$ProjectName,
-    [Parameter(Mandatory)][string]$Location
+    [Parameter(Mandatory)][string]$Location,
+    [string]$Suffix = ''
 )
 $ErrorActionPreference = 'Stop'
 
-$openAiName = "oai-$ProjectName"
+$openAiName = if ($Suffix) { "oai-$ProjectName-$Suffix" } else { "oai-$ProjectName" }
 
 Write-Host "=== AgenticRetrieval Teardown ===" -ForegroundColor Cyan
 Write-Host "Resource Group : $ResourceGroup"

@@ -44,17 +44,18 @@ param hostingPlanSku string = 'FC1'
 // ---------------------------------------------------------------------------
 // Resource naming (per research.md R8)
 // ---------------------------------------------------------------------------
-var suffix = uniqueString(resourceGroup().id)
-var shortSuffix = take(suffix, 4)
+@description('4-char suffix for resource names. Auto-generated if not provided.')
+param suffix string = take(uniqueString(utcNow()), 4)
+
 // Storage account names: 3-24 chars, lowercase alphanumeric only (no hyphens)
 var cleanProjectName = replace(projectName, '-', '')
-var storageAccountName = toLower('st${take(cleanProjectName, 16)}${shortSuffix}')
-var functionAppName = 'func-${projectName}-${shortSuffix}'
-var appServicePlanName = 'asp-${projectName}-${shortSuffix}'
-var searchServiceName = 'srch-${projectName}-${shortSuffix}'
-var openAiAccountName = 'oai-${projectName}-${shortSuffix}'
-var appInsightsName = 'appi-${projectName}-${shortSuffix}'
-var logAnalyticsName = 'log-${projectName}-${shortSuffix}'
+var storageAccountName = toLower('st${take(cleanProjectName, 16)}${suffix}')
+var functionAppName = 'func-${projectName}-${suffix}'
+var appServicePlanName = 'asp-${projectName}-${suffix}'
+var searchServiceName = 'srch-${projectName}-${suffix}'
+var openAiAccountName = 'oai-${projectName}-${suffix}'
+var appInsightsName = 'appi-${projectName}-${suffix}'
+var logAnalyticsName = 'log-${projectName}-${suffix}'
 
 // ---------------------------------------------------------------------------
 // Module deployments — implicit dependencies via output→input wiring
