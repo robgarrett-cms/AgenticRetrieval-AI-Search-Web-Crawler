@@ -369,7 +369,7 @@ if ($skipEventGrid) {
         --output none 2>$null
 
     Write-Host "       Creating subscription: url-input -> UrlToMarkdown" -ForegroundColor Gray
-    $urlInputEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.UrlToMarkdown&code=${blobKey}"
+    $urlInputEndpoint = """https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.UrlToMarkdown&code=${blobKey}"""
     $ErrorActionPreference = 'Continue'
     az eventgrid system-topic event-subscription create `
         --name "url-input-sub" `
@@ -382,7 +382,7 @@ if ($skipEventGrid) {
         --output none 2>$null
 
     Write-Host "       Creating subscription: markdown-output -> MarkdownToSearchIndex" -ForegroundColor Gray
-    $mdOutputEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"
+    $mdOutputEndpoint = """https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"""
     az eventgrid system-topic event-subscription create `
         --name "markdown-output-sub" `
         --system-topic-name $systemTopicName `
