@@ -45,15 +45,16 @@ param hostingPlanSku string = 'FC1'
 // Resource naming (per research.md R8)
 // ---------------------------------------------------------------------------
 var suffix = uniqueString(resourceGroup().id)
+var shortSuffix = take(suffix, 4)
 // Storage account names: 3-24 chars, lowercase alphanumeric only (no hyphens)
 var cleanProjectName = replace(projectName, '-', '')
-var storageAccountName = toLower('st${take(cleanProjectName, 16)}${take(suffix, 4)}')
-var functionAppName = 'func-${projectName}'
-var appServicePlanName = 'asp-${projectName}'
-var searchServiceName = 'srch-${projectName}'
-var openAiAccountName = 'oai-${projectName}'
-var appInsightsName = 'appi-${projectName}'
-var logAnalyticsName = 'log-${projectName}'
+var storageAccountName = toLower('st${take(cleanProjectName, 16)}${shortSuffix}')
+var functionAppName = 'func-${projectName}-${shortSuffix}'
+var appServicePlanName = 'asp-${projectName}-${shortSuffix}'
+var searchServiceName = 'srch-${projectName}-${shortSuffix}'
+var openAiAccountName = 'oai-${projectName}-${shortSuffix}'
+var appInsightsName = 'appi-${projectName}-${shortSuffix}'
+var logAnalyticsName = 'log-${projectName}-${shortSuffix}'
 
 // ---------------------------------------------------------------------------
 // Module deployments — implicit dependencies via output→input wiring
