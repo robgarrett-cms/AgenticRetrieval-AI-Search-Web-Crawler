@@ -7,6 +7,8 @@
 
 **Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
 
+**Updated 2026-04-09**: Default `CRAWL_MAX_DEPTH` changed from 1 to 2 across all settings, code, and infra. Depth 2 means pages 2 levels deep from the seed are fetched (depth 0 = seed, depth 1 = links from seed, depth 2 = links from depth-1 pages).
+
 ## Format: `[ID] [P?] [Story] Description`
 
 - **[P]**: Can run in parallel (different files, no dependencies)
@@ -17,7 +19,7 @@
 
 **Purpose**: Add new application settings, create new Pydantic models shared across stories
 
-- [x] T001 Add `CRAWL_DOMAINS`, `CRAWL_MAX_DEPTH`, `CRAWL_DELAY_SECONDS`, `CRAWL_MAX_URLS` settings to local.settings.sample.json
+- [x] T001 Add `CRAWL_DOMAINS`, `CRAWL_MAX_DEPTH` (default 2), `CRAWL_DELAY_SECONDS`, `CRAWL_MAX_URLS` settings to local.settings.sample.json
 - [x] T002 [P] Create CrawlConfig (with max_urls field), DomainCrawlResult, and DiscoveredUrl Pydantic models in models/crawl_models.py
 
 **Checkpoint**: Settings and data models available for all subsequent phases
@@ -45,12 +47,12 @@
 
 **Goal**: Crawl a seed domain, discover same-domain links via BFS up to configurable depth, fetch and store each page as markdown
 
-**Independent Test**: Provide a seed domain with known link structure → verify only same-domain pages within depth limit are fetched and stored as markdown blobs in output container
+**Independent Test**: Provide a seed domain with known link structure → verify only same-domain pages within depth limit (default 2) are fetched and stored as markdown blobs in output container
 
 ### Implementation for User Story 1
 
 - [x] T009 [US1] Implement `crawl_domain(config: CrawlConfig)` BFS orchestrator in managers/domain_crawl_manager.py — use `collections.deque` with `(url, depth)` tuples, track visited URLs in a `set()`, enforce `max_depth`, `delay_seconds` via `time.sleep()`, and `max_urls` cap (stop BFS when processed count reaches limit), call `fetch_url()` → `convert_html_to_markdown()` → `discover_links()` → `write_markdown_blob()` for each page, collect DomainCrawlResult counters (FR-001 through FR-009, FR-017, FR-018, FR-019, FR-022)
-- [x] T010 [US1] Implement `parse_crawl_config(req_body, env)` in managers/domain_crawl_manager.py — parse `CRAWL_DOMAINS` JSON array, `CRAWL_MAX_DEPTH`, `CRAWL_DELAY_SECONDS`, `CRAWL_MAX_URLS` from environment with optional request body overrides per http-trigger contract (FR-001, FR-002, FR-022)
+- [x] T010 [US1] Implement `parse_crawl_config(req_body, env)` in managers/domain_crawl_manager.py — parse `CRAWL_DOMAINS` JSON array, `CRAWL_MAX_DEPTH` (default 2), `CRAWL_DELAY_SECONDS`, `CRAWL_MAX_URLS` from environment with optional request body overrides per http-trigger contract (FR-001, FR-002, FR-022)
 - [x] T011 [US1] Implement `run_crawl(configs: list[CrawlConfig])` in managers/domain_crawl_manager.py — iterate over configs, call `crawl_domain()` per seed, aggregate results into response dict matching http-trigger contract response shape
 - [x] T012 [US1] Add `DomainCrawl` HTTP trigger function in function_app.py — `POST /api/crawl`, auth_level=FUNCTION, parse request body, delegate to `parse_crawl_config()` + `run_crawl()`, return JSON response with 200/400/500 per http-trigger contract (FR-021)
 - [x] T013 [US1] Add structured logging throughout managers/domain_crawl_manager.py — log crawl start, each URL fetched, each URL skipped (out-of-domain, exceeds depth), each URL failed, crawl completion with DomainCrawlResult counters (FR-016, FR-017, FR-018)
@@ -111,8 +113,9 @@
 
 **Purpose**: Settings update, final validation
 
-- [x] T026 [P] Update local.settings.json to add CRAWL_DOMAINS, CRAWL_MAX_DEPTH, CRAWL_DELAY_SECONDS, CRAWL_MAX_URLS with sample values
-- [x] T027 Run quickstart.md validation — start function app, trigger crawl via `POST /api/crawl`, verify response shape matches contract, verify markdown blobs created in output container
+- [x] T026 [P] Update local.settings.json to add CRAWL_DOMAINS, CRAWL_MAX_DEPTH (default 2), CRAWL_DELAY_SECONDS, CRAWL_MAX_URLS with sample values
+- [x] T027 [P] Update deploy/infra/main.bicep and deploy/infra/modules/functionapp.bicep `crawlMaxDepth` parameter default from 1 to 2
+- [x] T028 Run quickstart.md validation — start function app, trigger crawl via `POST /api/crawl`, verify response shape matches contract, verify markdown blobs created in output container
 
 **Checkpoint**: Feature complete and validated end-to-end.
 

@@ -26,7 +26,7 @@ Reads `CRAWL_DOMAINS`, `CRAWL_MAX_DEPTH`, and `CRAWL_DELAY_SECONDS` from applica
 ```json
 {
   "domains": ["https://abc.gov"],
-  "max_depth": 1,
+  "max_depth": 2,
   "delay_seconds": 1.0,
   "max_urls": 100
 }

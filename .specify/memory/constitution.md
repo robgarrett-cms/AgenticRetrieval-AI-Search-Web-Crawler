@@ -1,19 +1,17 @@
 <!--
 Sync Impact Report:
-- Version change: 2.0.0 → 2.1.0 (MINOR — new sections added, no principles removed)
-- Modified principles:
-  - "I. Event-Driven Blob Processing" → "I. Event-Driven Processing" (broadened to include queue triggers)
-- Added sections:
-  - "VIII. Resilience & Rate-Limit Protection" (new principle)
-  - "IX. Thread-Safety & Concurrency" (new principle)
-  - "X. Client Caching" (new principle)
-  - Technology stack entries: azure-storage-queue, tenacity, tiktoken
-  - Project structure updated (4 functions, url-processing queue)
-- Removed sections: None
-- Templates requiring updates:
-  - plan-template.md: ✅ No changes needed (Constitution Check is dynamic)
-  - spec-template.md: ✅ No changes needed (generic template)
-  - tasks-template.md: ✅ No changes needed (generic template)
+- Version: 2.1.2
+- Last amendment: 2026-04-09
+
+Amendment history:
+  2.0.0 → 2.1.0 (MINOR): Added principles VIII–X (Resilience, Thread-Safety, Client Caching);
+    broadened "I. Event-Driven Blob Processing" → "I. Event-Driven Processing" (queue triggers).
+  2.1.0 → 2.1.1 (PATCH): Wording clarifications.
+  2.1.1 → 2.1.2 (PATCH): Broadened Principle I to include HTTP triggers; updated Project Structure
+    to reflect 010-domain-depth-crawl changes (DomainCrawl replaces UrlToMarkdown, added
+    domain_crawl_manager, content_hash_service, link_discovery_service; removed url_parser).
+
+- Templates requiring updates: None
 - Follow-up TODOs: None
 -->
 
@@ -23,10 +21,11 @@ Sync Impact Report:
 
 ### I. Event-Driven Processing
 Azure Functions triggered by events — Event Grid blob triggers for file
-processing, Storage Queue triggers for fan-out workloads. Each function
-is a thin entry point: trigger binding + delegation to a manager only.
-No business logic in `function_app.py`. Functions MUST delegate all
-orchestration to the `managers/` layer.
+processing, Storage Queue triggers for fan-out workloads, HTTP triggers
+for on-demand operations. Each function is a thin entry point: trigger
+binding + delegation to a manager only. No business logic in
+`function_app.py`. Functions MUST delegate all orchestration to the
+`managers/` layer.
 
 ### II. Python V2 Programming Model
 Use the Python V2 programming model for Azure Functions
@@ -123,7 +122,7 @@ documentation).
 
 ```
 ├── function_app.py          # Thin entry points (4 functions):
-│                            #   UrlToMarkdown (blob trigger)
+│                            #   DomainCrawl (HTTP trigger)
 │                            #   ProcessSingleUrl (queue trigger)
 │                            #   MarkdownToSearchIndex (blob trigger)
 │                            #   SearchQuery (HTTP trigger)
@@ -131,16 +130,20 @@ documentation).
 ├── local.settings.json      # Local dev settings (git-ignored)
 ├── requirements.txt         # Python dependencies
 ├── managers/                # Orchestration layer
-│   ├── url_processing_manager.py    # URL fan-out + single-URL processing
+│   ├── domain_crawl_manager.py      # BFS domain crawl orchestration
+│   ├── url_processing_manager.py    # Single-URL processing
 │   ├── search_indexing_manager.py   # Markdown→Search Index (with retry)
 │   └── search_query_manager.py      # Agentic Retrieval query
 ├── services/                # Atomic operations (one responsibility each)
-│   ├── blob_service.py      # Blob read/write + queue enqueue
+│   ├── blob_service.py      # Blob read/write + list + delete
+│   ├── content_hash_service.py # SHA-256 content change detection
+│   ├── link_discovery_service.py # URL extraction + normalization
 │   ├── embedding_service.py # Batched embeddings with retry
 │   ├── enrichment_service.py# GPT enrichment with retry
 │   ├── search_indexer.py    # Batched document push with retry
 │   ├── search_setup.py      # Thread-safe resource provisioning
-│   └── ...                  # (url_parser, web_crawler, etc.)
+│   ├── web_crawler.py       # URL fetching with httpx
+│   └── markdown_converter.py # HTML → markdown conversion
 ├── models/                  # Pydantic data models
 └── prompts/                 # LLM prompt constants
 ```
@@ -175,4 +178,4 @@ SDK client creation is a violation.
 Every feature plan MUST include a Constitution Check table verifying
 compliance with all principles before implementation proceeds.
 
-**Version**: 2.1.1 | **Ratified**: 2026-03-18 | **Last Amended**: 2026-03-25
+**Version**: 2.1.2 | **Ratified**: 2026-03-18 | **Last Amended**: 2026-04-09

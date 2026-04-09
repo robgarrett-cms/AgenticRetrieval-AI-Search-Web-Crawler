@@ -92,6 +92,6 @@ New application settings (added to `local.settings.sample.json`):
 | Setting | Type | Default | Description |
 |---------|------|---------|-------------|
 | `CRAWL_DOMAINS` | JSON string | (required) | JSON array of seed domain URLs, e.g., `["https://abc.gov", "https://sub.abc.gov/docs"]` |
-| `CRAWL_MAX_DEPTH` | int | `1` | Default maximum crawl depth for all domains |
+| `CRAWL_MAX_DEPTH` | int | `2` | Default maximum crawl depth for all domains |
 | `CRAWL_DELAY_SECONDS` | float | `1.0` | Seconds to wait between requests to a domain |
 | `CRAWL_MAX_URLS` | int | `100` | Maximum number of URLs to process per domain per crawl run |

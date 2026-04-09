@@ -45,7 +45,7 @@ param hostingPlanSku string = 'FC1'
 param crawlDomains string = '["https://example.com"]'
 
 @description('Maximum crawl depth (0 = seed page only)')
-param crawlMaxDepth int = 1
+param crawlMaxDepth int = 2
 
 @description('Delay in seconds between requests to the same domain')
 param crawlDelaySeconds string = '1.0'

@@ -30,7 +30,7 @@ def parse_crawl_config(req_body: dict | None, env: dict[str, str] | None = None)
 
     domains_json = env.get("CRAWL_DOMAINS", "[]")
     default_domains: list[str] = json.loads(domains_json)
-    default_max_depth = int(env.get("CRAWL_MAX_DEPTH", "1"))
+    default_max_depth = int(env.get("CRAWL_MAX_DEPTH", "2"))
     default_delay = float(env.get("CRAWL_DELAY_SECONDS", "1.0"))
     default_max_urls = int(env.get("CRAWL_MAX_URLS", "100"))
 

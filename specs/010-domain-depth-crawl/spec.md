@@ -16,17 +16,22 @@
 - Q: How should the domain-depth crawl be triggered? → A: HTTP trigger — operator calls an API endpoint to start a crawl on demand.
 - Q: Should there be a maximum number of URLs processed per crawl run? → A: Yes — configurable via application settings with a default of 100.
 
+### Session 2026-04-09
+
+- Q: What should the depth limit be in the User Story 1 example? → A: Depth 2 — fetch pages up to 2 levels deep from the seed (depth 0 = seed, depth 1 = links from seed, depth 2 = links from depth-1 pages). Depth 3 and beyond are skipped.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 — Domain-Scoped Crawl with Depth Limit (Priority: P1)
 
 An operator provides one or more seed domains and a maximum crawl depth via application settings. When a crawl is triggered, the system fetches the domain's root page, discovers all links on that page that belong to the **same domain**, and processes each discovered page — repeating the link discovery process up to the configured depth limit. Pages outside the domain or deeper than the configured depth are ignored.
 
-**Example** (depth = 1):
+**Example** (depth = 2):
 - `abc.gov` → fetched (seed page, depth 0)
 - `abc.gov/page1` → fetched (discovered on seed page, depth 1)
 - `abc.gov/page2` → fetched (discovered on seed page, depth 1)
-- `abc.gov/page1/page1.1` → **skipped** (depth 2, exceeds limit)
+- `abc.gov/page1/page1.1` → fetched (discovered on page1, depth 2)
+- `abc.gov/page1/page1.1/page2` → **skipped** (depth 3, exceeds limit)
 - `xyz.gov` → **skipped** (different domain)
 
 **Why this priority**: This is the core value of the feature — replacing the current flat-URL-list model with automatic domain-scoped discovery, eliminating the need for operators to manually enumerate every page.
@@ -35,12 +40,13 @@ An operator provides one or more seed domains and a maximum crawl depth via appl
 
 **Acceptance Scenarios**:
 
-1. **Given** a seed domain `abc.gov` and depth setting of 1, **When** the crawl is triggered, **Then** the system fetches `abc.gov`, discovers links to `abc.gov/page1` and `abc.gov/page2`, fetches both, and stores three markdown outputs.
-2. **Given** a seed domain `abc.gov` and depth setting of 1, **When** the crawl discovers `abc.gov/page1/page1.1` (depth 2), **Then** that URL is not fetched or stored.
+1. **Given** a seed domain `abc.gov` and depth setting of 2, **When** the crawl is triggered, **Then** the system fetches `abc.gov` (depth 0), discovers and fetches `abc.gov/page1` and `abc.gov/page2` (depth 1), discovers and fetches `abc.gov/page1/page1.1` (depth 2), and stores all four markdown outputs.
+2. **Given** a seed domain `abc.gov` and depth setting of 2, **When** the crawl discovers `abc.gov/page1/page1.1/page2` (depth 3), **Then** that URL is not fetched or stored.
 3. **Given** a seed domain `abc.gov`, **When** the crawl discovers a link to `xyz.gov`, **Then** that URL is not fetched or stored because it belongs to a different domain.
 4. **Given** a seed domain `abc.gov` and depth setting of 0, **When** the crawl is triggered, **Then** only the seed page `abc.gov` is fetched and stored (no link discovery).
 5. **Given** multiple seed domains in configuration, **When** the crawl runs, **Then** each domain is crawled independently with its own depth limit applied.
 6. **Given** a seed domain with 200 in-scope pages and a max URL setting of 100, **When** the crawl is triggered, **Then** only the first 100 discovered URLs are processed and the crawl stops for that domain.
+7. **Given** a seed domain `https://abc.gov/docs` and depth setting of 2, **When** the crawl discovers `https://abc.gov/other/page`, **Then** that URL is not fetched or stored because it is outside the seed path prefix `/docs`.
 
 ---
 
@@ -93,7 +99,7 @@ The legacy flat-URL-list input mechanism (text files containing explicit URL lis
 ### Functional Requirements
 
 - **FR-001**: System MUST accept one or more seed domains via application settings.
-- **FR-002**: System MUST accept a maximum crawl depth via application settings (integer, minimum 0).
+- **FR-002**: System MUST accept a maximum crawl depth via application settings (integer, minimum 0, default 2).
 - **FR-003**: System MUST fetch the seed domain page and discover all same-domain hyperlinks on that page.
 - **FR-004**: System MUST recursively discover and fetch same-domain links up to the configured depth limit.
 - **FR-005**: System MUST reject (not fetch) any discovered URL that belongs to a different domain than the seed. Domain matching is exact — `sub.abc.gov` is not in-scope when the seed is `abc.gov`; subdomains must be listed as separate seed domains to be crawled.
@@ -137,6 +143,7 @@ The legacy flat-URL-list input mechanism (text files containing explicit URL lis
 ## Assumptions
 
 - The crawl depth setting uses 0-based counting: the seed page itself is depth 0, pages linked from the seed are depth 1, etc.
+- The default crawl depth is 2 when not overridden via application settings or request body.
 - Content hash comparison uses the markdown output (post-conversion), not the raw HTML, since the same HTML can produce different markdown if the converter is updated — this is intentional to detect semantic changes.
 - The seed domain setting format is a full URL with protocol (e.g., `https://abc.gov` or `https://abc.gov/docs`). HTTPS is the expected protocol.
 - The crawl is triggered on demand via an HTTP endpoint. A scheduled (timer) trigger may be added in a future iteration.

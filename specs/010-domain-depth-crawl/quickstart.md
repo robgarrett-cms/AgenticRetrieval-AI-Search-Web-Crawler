@@ -17,7 +17,7 @@ Add these settings to `local.settings.json` (Values section):
 ```json
 {
   "CRAWL_DOMAINS": "[\"https://abc.gov\"]",
-  "CRAWL_MAX_DEPTH": "1",
+  "CRAWL_MAX_DEPTH": "2",
   "CRAWL_DELAY_SECONDS": "1.0",
   "CRAWL_MAX_URLS": "100"
 }
