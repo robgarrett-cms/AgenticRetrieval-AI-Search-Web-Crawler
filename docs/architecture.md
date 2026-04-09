@@ -13,49 +13,42 @@ keywords:
 
 ## Overview
 
-This solution implements an **event-driven, serverless pipeline** that crawls web content, converts it to searchable knowledge, and exposes it through Azure AI Search's **Agentic Retrieval** capability. The architecture follows SOLID and DRY principles with a layered design: thin function triggers delegate to managers (orchestration), which call services (atomic operations), all backed by Pydantic models.
+This solution implements an **event-driven, serverless pipeline** that **automatically crawls web domains** (BFS with configurable depth), converts pages to searchable knowledge with **content change detection**, and exposes it through Azure AI Search's **Agentic Retrieval** capability. The architecture follows SOLID and DRY principles with a layered design: thin function triggers delegate to managers (orchestration), which call services (atomic operations), all backed by Pydantic models.
 
 ## Architecture Diagram
 
 ```text
 ┌─────────────┐     ┌─────────────────────────────────────────────────┐
-│  User /     │     │  Azure Blob Storage (websitestoragecontent)     │
-│  Client App │     │  ┌──────────────┐    ┌────────────────────┐     │
-│             │     │  │  url-input   │    │  markdown-output   │     │
-└──────┬──────┘     │  │  container   │    │  container         │     │
-       │            │  └──────┬───────┘    └────────┬───────────┘     │
-       │            └─────────┼─────────────────────┼─────────────────┘
-       │                      │                     │
-       │               ┌──────▼─────────────────────▼──────┐
-       │               │     Azure Event Grid              │
-       │               │     (BlobCreated events)          │
-       │               └──────┬─────────────────────┬──────┘
-       │                      │                     │
-       │  ┌───────────────────▼───────────┐  ┌──────▼──────────────────────┐
-       │  │  UrlToMarkdown                │  │  MarkdownToSearchIndex      │
-       │  │  (Blob Trigger)               │  │  (Blob Trigger)             │
-       │  │                               │  │  maxDegreeOfParallelism: 5  │
-       │  │  1. Read .txt file            │  │                             │
-       │  │  2. Parse URLs line-by-line   │  │  1. Enrich (GPT summary     │
-       │  │  3. Enqueue one message/URL   │  │     + keywords) w/ retry    │
-       │  └──────────────┬────────────────┘  │  2. Chunk markdown          │
-       │                 │                   │  3. Generate embeddings     │
-       │       ┌─────────▼──────────┐        │     (batched, 16/req)       │
-       │       │  Storage Queue     │        │  4. Auto-create index/KB    │
-       │       │  url-processing    │        │     (thread-safe lock)      │
-       │       └─────────┬──────────┘        │  5. Push documents          │
-       │                 │                   │     (batched, 100/req)      │
-       │  ┌──────────────▼────────────────┐  └──────────────┬──────────────┘
-       │  │  ProcessSingleUrl             │                 │
-       │  │  (Queue Trigger, batchSize=1) │                 │
-       │  │  maxDequeueCount: 3           │                 │
-       │  │                               │                 │
-       │  │  1. Fetch URL (httpx)         │                 │
-       │  │  2. Convert HTML → Markdown   │                 │
-       │  │  3. Store .md in blob         │─────────────────▶
-       │  └───────────────────────────────┘                 │
-       │                                                    │
-       │  ┌───────────────────────────────┐                 │
+│  Operator / │     │  Azure Blob Storage                             │
+│  Client App │     │  ┌────────────────────┐                         │
+│             │     │  │  markdown-output   │                         │
+└──────┬──────┘     │  │  container         │                         │
+       │            │  └────────┬───────────┘                         │
+       │            └───────────┼──────────────────────────────────────┘
+       │                        │
+       │  ┌─────────────────────▼──────────────────────┐
+       │  │  Azure Event Grid (BlobCreated events)     │
+       │  └─────────────────────┬──────────────────────┘
+       │                        │
+       │  ┌─────────────────────┐  ┌──────▼──────────────────────┐
+       │  │  DomainCrawl        │  │  MarkdownToSearchIndex      │
+       │  │  (HTTP POST         │  │  (Blob Trigger)             │
+       │  │   /api/crawl)       │  │  maxDegreeOfParallelism: 5  │
+       │  │                     │  │                             │
+       │  │  1. Parse config    │  │  1. Enrich (GPT summary     │
+       │  │  2. BFS crawl       │  │     + keywords) w/ retry    │
+       │  │     (depth limit)   │  │  2. Chunk markdown          │
+       │  │  3. Discover links  │  │  3. Generate embeddings     │
+       │  │  4. Content hash    │  │     (batched, 16/req)       │
+       │  │     check (skip     │  │  4. Auto-create index/KB    │
+       │  │     unchanged)      │  │     (thread-safe lock)      │
+       │  │  5. Store .md blob  │  │  5. Push documents          │
+       │  │  6. Stale cleanup   │  │     (batched, 100/req)      │
+       │  └──────────┬──────────┘  └──────────────┬──────────────┘
+       │             │                            │
+       │             ▼ (writes to markdown-output) │
+       │                                          │
+       │  ┌───────────────────────────────┐       │
        ├──▶  SearchQuery                  │                 │
        │  │  (HTTP POST /api/search)      │                 │
        │  │                               │   ┌─────────────▼─────────────┐
@@ -103,17 +96,18 @@ This solution implements an **event-driven, serverless pipeline** that crawls we
 
 The pipeline is fully event-driven. No polling, no scheduled jobs — every action is triggered by an event.
 
-### Stage 1 — URL Ingestion (UrlToMarkdown → ProcessSingleUrl)
+### Stage 1 — Domain Crawl (DomainCrawl)
 
 | Step | Action | Component |
 | ---- | ------ | --------- |
-| 1    | User uploads a `.txt` file (one URL per line) to the `url-input` blob container | Azure Blob Storage |
-| 2    | Azure Event Grid fires a `BlobCreated` event | Event Grid |
-| 3    | The `UrlToMarkdown` function triggers, parses the file, and enqueues one message per URL to the `url-processing` Storage Queue | Function App |
-| 4    | The `ProcessSingleUrl` queue trigger picks up each message (batchSize=1) and fetches the URL via HTTP with timeout and size guards | `web_crawler` service |
-| 5    | HTML is converted to clean markdown (scripts, nav, footer stripped) | `markdown_converter` service |
-| 6    | Each `.md` file is written to the `markdown-output` container with `source_url` metadata | `blob_service` service |
-| 7    | Failed URLs are retried up to 3 times (maxDequeueCount); after 3 failures, the message moves to the `url-processing-poison` queue | Azure Functions runtime |
+| 1    | Operator triggers `POST /api/crawl` (optionally overriding domains, depth, delay, max_urls) | HTTP Client |
+| 2    | `DomainCrawl` function delegates to `domain_crawl_manager` which reads seed domains from `CRAWL_DOMAINS` | Function App |
+| 3    | For each seed domain, BFS crawl starts: fetch seed page, discover same-domain links, enforce depth limit (default 2) | `domain_crawl_manager` |
+| 4    | Each fetched page is converted to markdown and a SHA-256 content hash is computed | `markdown_converter`, `content_hash_service` |
+| 5    | If the hash matches the previously stored hash, the page is skipped (unchanged) | `content_hash_service` |
+| 6    | New or changed pages are stored as `.md` blobs in `markdown-output` with `content_hash` metadata | `blob_service` |
+| 7    | After BFS completes, stale blobs (URLs no longer discovered) are deleted (skipped if max URL cap was reached) | `blob_service` |
+| 8    | Response returns per-domain statistics: pages discovered, processed, skipped, deleted | Function App |
 
 ### Stage 2 — Enrichment and Indexing (MarkdownToSearchIndex)
 
@@ -150,6 +144,7 @@ The codebase follows a strict layered architecture enforced by the project const
 │  • No business logic                                    │
 ├─────────────────────────────────────────────────────────┤
 │  managers/  (Orchestration Layer)                        │
+│  • domain_crawl_manager.py                              │
 │  • url_processing_manager.py                            │
 │  • search_indexing_manager.py                           │
 │  • search_query_manager.py                              │
@@ -158,7 +153,8 @@ The codebase follows a strict layered architecture enforced by the project const
 │  services/  (Atomic Operations Layer)                    │
 │  • One responsibility per service                        │
 │  • web_crawler, markdown_converter, blob_service,       │
-│    url_parser, chunking_service, embedding_service,     │
+│    link_discovery_service, content_hash_service,        │
+│    chunking_service, embedding_service,                 │
 │    enrichment_service, search_indexer, search_setup     │
 ├─────────────────────────────────────────────────────────┤
 │  models/  (Data Layer)                                   │
@@ -215,16 +211,17 @@ All Azure service communication uses **Managed Identity** via `DefaultAzureCrede
 
 ## Key Design Decisions
 
-* **Event-driven over polling**: Event Grid blob triggers provide near-instant processing without idle resource consumption
-* **Queue fan-out for URL processing**: `UrlToMarkdown` enqueues one message per URL to an Azure Storage Queue; `ProcessSingleUrl` processes each URL independently, enabling horizontal auto-scaling across Azure Functions instances (up to 100 concurrent URLs on Flex Consumption)
+* **Domain-depth crawl**: `DomainCrawl` HTTP trigger performs BFS discovery of same-domain pages up to a configurable depth, replacing the legacy txt-upload mechanism
+* **Content change detection**: SHA-256 hashing of markdown output skips unchanged pages on re-crawl, saving compute
+* **Stale content cleanup**: After each crawl, blobs for pages no longer on the site are deleted; AI Search indexer handles index cleanup
+* **Event-driven indexing**: Event Grid blob triggers on `markdown-output` provide near-instant search indexing
 * **Two-stage pipeline**: Separating URL→Markdown from Markdown→Index allows independent scaling and reprocessing
 * **Concurrency controls**: `host.json` caps blob trigger parallelism (`maxDegreeOfParallelism: 5`) and queue trigger batch size (`batchSize: 1`) to prevent Azure OpenAI rate-limit storms
+* **Configurable rate limiting**: `CRAWL_DELAY_SECONDS` enforces delay between requests to avoid overloading target servers
 * **Retry with exponential backoff**: All external API calls (GPT enrichment, embedding generation, search index push, resource provisioning) use `tenacity` retry with backoff on transient errors (429, 5xx, timeout)
 * **Thread-safe resource provisioning**: `ensure_search_resources()` uses double-checked locking with `threading.Lock` — safe when 150+ blob triggers fire simultaneously across threads
 * **Document-level enrichment**: Summary and keywords are generated once per document and attached to every chunk, improving retrieval quality
 * **Auto-provisioning**: The index, knowledge source, and knowledge base are created automatically on first invocation — no manual setup step required
 * **Upsert semantics**: Deterministic document IDs (SHA-256 of URL + chunk index) enable re-indexing without duplicates
 * **Batched API calls**: Embeddings are batched (16 per request), document pushes are batched (100 per request) to respect API limits and reduce cost
-* **Poison queue for dead letters**: After 3 failed retries, a URL message moves to `url-processing-poison` for manual inspection
-* **Configurable reasoning effort**: The knowledge base's reasoning effort is read from environment variables, allowing tuning without code changes
 * **Client caching**: Azure SDK clients (`BlobServiceClient`, `SearchIndexClient`, `AzureOpenAI`) are cached at module level to avoid per-request instantiation overhead

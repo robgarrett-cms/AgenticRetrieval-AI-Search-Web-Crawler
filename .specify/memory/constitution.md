@@ -102,7 +102,8 @@ documentation).
 
 - **Runtime**: Python 3.11+
 - **Azure Functions Core Tools**: v4
-- **Triggers**: Event Grid Blob Trigger, Storage Queue Trigger
+- **Triggers**: Event Grid Blob Trigger, Storage Queue Trigger,
+  HTTP Trigger
 - **Storage SDK**: `azure-storage-blob` (blob read/write),
   `azure-storage-queue` (queue fan-out)
 - **Search SDK**: `azure-search-documents` (index and query)

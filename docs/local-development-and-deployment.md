@@ -19,7 +19,7 @@ keywords:
 * [VS Code](https://code.visualstudio.com/) with the [Azure Functions extension](https://marketplace.visualstudio.com/items?itemName=ms-azuretools.vscode-azurefunctions)
 * [ngrok](https://ngrok.com/) (for local Event Grid testing)
 * An Azure subscription with:
-  * Azure Storage Account (with `url-input` and `markdown-output` containers)
+  * Azure Storage Account (with `markdown-output` container)
   * Azure AI Search service (Standard tier or higher)
   * Azure OpenAI service (with `text-embedding-3-large` and a GPT model deployed)
 
@@ -55,7 +55,6 @@ Edit `local.settings.json` with your Azure resource details:
     "AzureWebJobsStorage": "<your-storage-connection-string>",
     "FUNCTIONS_WORKER_RUNTIME": "python",
     "STORAGE_ACCOUNT_NAME": "<your-storage-account>",
-    "INPUT_CONTAINER_NAME": "url-input",
     "OUTPUT_CONTAINER_NAME": "markdown-output",
     "URL_QUEUE_NAME": "url-processing",
     "URL_FETCH_TIMEOUT_SECONDS": "30",
@@ -109,7 +108,7 @@ You should see four functions registered:
 
 ```text
 Functions:
-    UrlToMarkdown: blobTrigger
+    DomainCrawl: [POST] http://localhost:7071/api/crawl
     ProcessSingleUrl: queueTrigger
     MarkdownToSearchIndex: blobTrigger
     SearchQuery: [POST] http://localhost:7071/api/search
@@ -134,18 +133,9 @@ Copy the HTTPS URL (e.g., `https://abc123.ngrok-free.app`).
 
 ### Step 8. Create Event Grid subscriptions
 
-Create two subscriptions on your storage account:
+Create a subscription on your storage account for markdown-output indexing:
 
-**Subscription 1 — url-input container:**
-
-| Field                       | Value                                                                                     |
-| --------------------------- | ----------------------------------------------------------------------------------------- |
-| Event Types                 | Blob Created                                                                              |
-| Endpoint Type               | Webhook                                                                                   |
-| Endpoint                    | `https://<ngrok-id>.ngrok-free.app/runtime/webhooks/blobs?functionName=Host.Functions.UrlToMarkdown` |
-| Subject begins with         | `/blobServices/default/containers/url-input/`                                             |
-
-**Subscription 2 — markdown-output container:**
+**Subscription — markdown-output container:**
 
 | Field                       | Value                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -156,27 +146,17 @@ Create two subscriptions on your storage account:
 
 ### Step 9. Test the pipeline
 
-1. Create a text file with URLs:
-
-   ```text
-   https://example.com
-   https://docs.python.org/3/library/functions.html
-   ```
-
-2. Upload it to the `url-input` container:
+1. Trigger a domain crawl:
 
    ```bash
-   az storage blob upload \
-     --account-name <your-storage-account> \
-     --container-name url-input \
-     --file urls.txt \
-     --name urls.txt \
-     --auth-mode login
+   curl -X POST http://localhost:7071/api/crawl \
+     -H "Content-Type: application/json" \
+     -d '{"domains": ["https://example.com"], "max_depth": 2}'
    ```
 
-3. Watch the function app console — `UrlToMarkdown` triggers and enqueues URLs, then `ProcessSingleUrl` processes each URL individually, then `MarkdownToSearchIndex` triggers automatically for each `.md` file
+2. Watch the function app console — `DomainCrawl` discovers and processes pages, then `MarkdownToSearchIndex` triggers automatically for each `.md` file
 
-4. Query the index:
+3. Query the index:
 
    ```bash
    curl -X POST http://localhost:7071/api/search \
@@ -266,7 +246,6 @@ az functionapp config appsettings set \
   --name <your-function-app-name> \
   --settings \
     STORAGE_ACCOUNT_NAME=<storage> \
-    INPUT_CONTAINER_NAME=url-input \
     OUTPUT_CONTAINER_NAME=markdown-output \
     URL_QUEUE_NAME=url-processing \
     SEARCH_ENDPOINT=https://<search>.search.windows.net \
@@ -300,21 +279,13 @@ func azure functionapp publish <your-function-app-name>
 
 ### Step 6. Create Event Grid subscriptions (production)
 
-Create subscriptions pointing to the deployed function app's Event Grid webhook endpoints:
+Create a subscription pointing to the deployed function app's Event Grid webhook endpoint:
 
 ```bash
 FUNC_URL=https://<your-function-app-name>.azurewebsites.net
 FUNC_KEY=$(az functionapp keys list --resource-group <your-rg> --name <your-function-app-name> --query "systemKeys.blobs_extension" -o tsv)
 
-# Subscription 1: url-input → UrlToMarkdown
-az eventgrid event-subscription create \
-  --source-resource-id "/subscriptions/$SUB_ID/resourceGroups/$RG/providers/Microsoft.Storage/storageAccounts/<storage>" \
-  --name url-to-markdown-sub \
-  --endpoint "$FUNC_URL/runtime/webhooks/blobs?functionName=Host.Functions.UrlToMarkdown&code=$FUNC_KEY" \
-  --subject-begins-with "/blobServices/default/containers/url-input/" \
-  --included-event-types "Microsoft.Storage.BlobCreated"
-
-# Subscription 2: markdown-output → MarkdownToSearchIndex
+# Subscription: markdown-output → MarkdownToSearchIndex
 az eventgrid event-subscription create \
   --source-resource-id "/subscriptions/$SUB_ID/resourceGroups/$RG/providers/Microsoft.Storage/storageAccounts/<storage>" \
   --name markdown-to-index-sub \
@@ -325,7 +296,14 @@ az eventgrid event-subscription create \
 
 ### Step 7. Verify the deployment
 
-1. Upload a `.txt` file to `url-input`
+1. Trigger a crawl:
+
+   ```bash
+   curl -X POST "https://<your-function-app-name>.azurewebsites.net/api/crawl?code=<function-key>" \
+     -H "Content-Type: application/json" \
+     -d '{"domains": ["https://example.com"], "max_depth": 2}'
+   ```
+
 2. Check function logs in the Azure portal or via:
 
    ```bash

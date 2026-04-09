@@ -421,21 +421,9 @@ if ($skipEventGrid) {
         --source $storageResourceId `
         --output none 2>$null
 
-    Write-Host "       Creating subscription: url-input -> UrlToMarkdown" -ForegroundColor Gray
-    $urlInputEndpoint = """https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.UrlToMarkdown&code=${blobKey}"""
-    $ErrorActionPreference = 'Continue'
-    az eventgrid system-topic event-subscription create `
-        --name "url-input-sub" `
-        --system-topic-name $systemTopicName `
-        --resource-group $ResourceGroup `
-        --endpoint $urlInputEndpoint `
-        --endpoint-type WebHook `
-        --included-event-types Microsoft.Storage.BlobCreated `
-        --subject-begins-with "/blobServices/default/containers/url-input/" `
-        --output none 2>$null
-
     Write-Host "       Creating subscription: markdown-output -> MarkdownToSearchIndex" -ForegroundColor Gray
     $mdOutputEndpoint = """https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"""
+    $ErrorActionPreference = 'Continue'
     az eventgrid system-topic event-subscription create `
         --name "markdown-output-sub" `
         --system-topic-name $systemTopicName `
@@ -446,7 +434,7 @@ if ($skipEventGrid) {
         --subject-begins-with "/blobServices/default/containers/markdown-output/" `
         --output none 2>$null
 
-    Write-Host "       + 2 Event Grid subscriptions created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+    Write-Host "       + 1 Event Grid subscription created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
     $ErrorActionPreference = 'Stop'
 }
 
@@ -458,8 +446,9 @@ Write-Host "  Deployment Complete ($($totalSw.Elapsed.ToString('mm\:ss')) total)
 Write-Host "========================================" -ForegroundColor Green
 Write-Host ""
 Write-Host "  Function App : $funcAppUrl"
+Write-Host "  DomainCrawl  : POST ${funcAppUrl}/api/crawl"
 Write-Host "  SearchQuery  : POST ${funcAppUrl}/api/search"
 Write-Host "  Storage      : $storageAccountName"
 Write-Host ""
-Write-Host "  To test: upload a .txt file to 'url-input' container" -ForegroundColor Gray
+Write-Host "  To test: POST /api/crawl to trigger a domain crawl" -ForegroundColor Gray
 Write-Host ""

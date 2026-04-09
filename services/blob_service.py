@@ -26,18 +26,6 @@ def _get_blob_service_client() -> BlobServiceClient:
     return _blob_service_client
 
 
-def read_input_blob(blob_url: str) -> str:
-    """Download and return the text content of an input blob."""
-    blob_client = BlobClient.from_blob_url(blob_url, credential=_credential)
-    downloader = blob_client.download_blob(encoding="utf-8")
-    content = downloader.readall()
-    logger.info(
-        "Input blob read successfully",
-        extra={"blob_url": blob_url, "content_length": len(content)},
-    )
-    return content
-
-
 def write_markdown_blob(blob_name: str, content: str, source_url: str, content_hash: str = "") -> None:
     """Upload markdown content to the output container with source_url metadata."""
     container_name = os.environ["OUTPUT_CONTAINER_NAME"]

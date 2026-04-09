@@ -1,4 +1,4 @@
-from services.blob_service import read_input_blob, write_markdown_blob, delete_markdown_blob, list_blobs_by_prefix
+from services.blob_service import write_markdown_blob, delete_markdown_blob, list_blobs_by_prefix
 from services.chunking_service import chunk_markdown
 from services.embedding_service import generate_embeddings
 from services.enrichment_service import enrich_document
@@ -10,7 +10,6 @@ from services.content_hash_service import compute_content_hash, get_stored_hash
 from services.web_crawler import ContentTooLargeError, fetch_url
 
 __all__ = [
-    "read_input_blob",
     "write_markdown_blob",
     "delete_markdown_blob",
     "list_blobs_by_prefix",

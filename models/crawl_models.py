@@ -9,7 +9,7 @@ class CrawlConfig(BaseModel):
     seed_url: str
     domain: str = ""
     path_prefix: str = ""
-    max_depth: int = 1
+    max_depth: int = 2
     delay_seconds: float = 1.0
     max_urls: int = 100
 

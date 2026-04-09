@@ -147,10 +147,6 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
           value: storageQueueEndpoint
         }
         {
-          name: 'INPUT_CONTAINER_NAME'
-          value: 'url-input'
-        }
-        {
           name: 'OUTPUT_CONTAINER_NAME'
           value: 'markdown-output'
         }
