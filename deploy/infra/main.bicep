@@ -41,6 +41,18 @@ param foundryProjectName string = '${projectName}project'
 @description('Hosting plan SKU: FC1 (Flex Consumption), Y1 (Consumption), EP1 (Elastic Premium)')
 param hostingPlanSku string = 'FC1'
 
+@description('JSON array of seed domain URLs for crawling')
+param crawlDomains string = '["https://example.com"]'
+
+@description('Maximum crawl depth (0 = seed page only)')
+param crawlMaxDepth int = 1
+
+@description('Delay in seconds between requests to the same domain')
+param crawlDelaySeconds string = '1.0'
+
+@description('Maximum number of URLs to process per domain per crawl')
+param crawlMaxUrls int = 100
+
 @description('Embedding deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
 param embeddingSkuName string = 'GlobalStandard'
 
@@ -130,6 +142,10 @@ module functionApp 'modules/functionapp.bicep' = {
     embeddingModelName: embeddingModelName
     gptDeploymentName: gptDeploymentName
     gptModelName: gptModelName
+    crawlDomains: crawlDomains
+    crawlMaxDepth: crawlMaxDepth
+    crawlDelaySeconds: crawlDelaySeconds
+    crawlMaxUrls: crawlMaxUrls
   }
 }
 

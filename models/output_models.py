@@ -1,7 +1,5 @@
 from pydantic import BaseModel, HttpUrl
 
-from models.input_models import SkippedLine
-
 
 class MarkdownResult(BaseModel):
     """Represents the result of converting a single URL's content to markdown."""
@@ -28,5 +26,4 @@ class ProcessingResult(BaseModel):
     total_urls: int
     successful: list[MarkdownResult] = []
     failed: list[ProcessingError] = []
-    skipped_lines: list[SkippedLine] = []
     processing_time_seconds: float

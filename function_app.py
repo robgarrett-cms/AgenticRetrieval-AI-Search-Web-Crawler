@@ -11,35 +11,13 @@ import azure.functions as func
 
 from managers.search_indexing_manager import process_markdown_to_index
 from managers.search_query_manager import query_knowledge_base
-from managers.url_processing_manager import enqueue_urls, process_single_url
+from managers.url_processing_manager import process_single_url
+from managers.domain_crawl_manager import parse_crawl_config, run_crawl
 from models import ProcessingError
 from models.search_models import QueryRequest
 
 app = func.FunctionApp()
 logger = logging.getLogger(__name__)
-
-
-@app.function_name("UrlToMarkdown")
-@app.blob_trigger(
-    arg_name="myblob",
-    path="%INPUT_CONTAINER_NAME%/{name}",
-    connection="AzureWebJobsStorage",
-    source="EventGrid",
-)
-def url_to_markdown(myblob: func.InputStream) -> None:
-    """Trigger: .txt file in input container → parse URLs and enqueue for processing."""
-    blob_name = myblob.name or ""
-    source_blob_name = blob_name.split("/")[-1] if "/" in blob_name else blob_name
-
-    logger.info("UrlToMarkdown triggered", extra={"source_blob_name": source_blob_name})
-
-    if not source_blob_name.lower().endswith(".txt"):
-        logger.warning("Skipping non-.txt file", extra={"source_blob_name": source_blob_name})
-        return
-
-    content = myblob.read().decode("utf-8", errors="replace")
-    enqueued = enqueue_urls(content, source_blob_name)
-    logger.info("UrlToMarkdown complete — URLs enqueued", extra={"source_blob_name": source_blob_name, "enqueued_count": enqueued})
 
 
 @app.function_name("ProcessSingleUrl")
@@ -153,6 +131,51 @@ def search_query(req: func.HttpRequest) -> func.HttpResponse:
         "SearchQuery complete",
         extra={"question_length": len(query_request.question), "has_answer": bool(result.get("answer")), "response_time_seconds": response_time},
     )
+
+    return func.HttpResponse(
+        json.dumps(result, default=str),
+        status_code=200,
+        mimetype="application/json",
+    )
+
+
+@app.function_name("DomainCrawl")
+@app.route(route="crawl", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
+def domain_crawl(req: func.HttpRequest) -> func.HttpResponse:
+    """HTTP POST /api/crawl — trigger a domain-depth crawl on demand."""
+    logger.info("DomainCrawl triggered")
+
+    try:
+        body = req.get_json()
+    except ValueError:
+        body = None
+
+    try:
+        configs = parse_crawl_config(body)
+    except Exception as exc:
+        logger.error("DomainCrawl config error", extra={"error": str(exc)})
+        return func.HttpResponse(
+            json.dumps({"error": str(exc)}),
+            status_code=400,
+            mimetype="application/json",
+        )
+
+    if not configs:
+        return func.HttpResponse(
+            json.dumps({"error": "CRAWL_DOMAINS setting is missing or empty and no domains provided in request body"}),
+            status_code=400,
+            mimetype="application/json",
+        )
+
+    try:
+        result = run_crawl(configs)
+    except Exception as exc:
+        logger.error("DomainCrawl failed", extra={"error": str(exc)}, exc_info=True)
+        return func.HttpResponse(
+            json.dumps({"error": f"Crawl failed: {exc}"}),
+            status_code=500,
+            mimetype="application/json",
+        )
 
     return func.HttpResponse(
         json.dumps(result, default=str),

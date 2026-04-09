@@ -2,9 +2,12 @@
   "version": "2.0",
   "logging": {
     "logLevel": {
-      "Azure.Core": "Warning",
-      "Azure.Storage": "Warning",
-      "Azure.Identity": "Warning"
+      "Azure.Core": "Error",
+      "Azure.Storage": "Error",
+      "Azure.Identity": "Warning",
+      "Microsoft.Azure.WebJobs.Extensions.Storage": "Error",
+      "Azure.Storage.Queues": "Error",
+      "Microsoft.Azure.WebJobs.Host.Queues": "Error"
     },
     "applicationInsights": {
       "samplingSettings": {

@@ -38,20 +38,24 @@ def read_input_blob(blob_url: str) -> str:
     return content
 
 
-def write_markdown_blob(blob_name: str, content: str, source_url: str) -> None:
+def write_markdown_blob(blob_name: str, content: str, source_url: str, content_hash: str = "") -> None:
     """Upload markdown content to the output container with source_url metadata."""
     container_name = os.environ["OUTPUT_CONTAINER_NAME"]
     blob_service_client = _get_blob_service_client()
     blob_client = blob_service_client.get_blob_client(
         container=container_name, blob=blob_name
     )
+    metadata = {"source_url": source_url}
+    if content_hash:
+        metadata["content_hash"] = content_hash
+
     blob_client.upload_blob(
         content,
         overwrite=True,
         content_settings=ContentSettings(
             content_type="text/markdown; charset=utf-8"
         ),
-        metadata={"source_url": source_url},
+        metadata=metadata,
     )
     logger.info(
         "Markdown blob written",
@@ -107,3 +111,31 @@ def enqueue_url_messages(messages: list[dict]) -> int:
         extra={"enqueued_count": enqueued, "queue_name": queue_name},
     )
     return enqueued
+
+
+def delete_markdown_blob(blob_name: str) -> None:
+    """Delete a blob from the output container."""
+    container_name = os.environ["OUTPUT_CONTAINER_NAME"]
+    blob_service_client = _get_blob_service_client()
+    blob_client = blob_service_client.get_blob_client(
+        container=container_name, blob=blob_name
+    )
+    blob_client.delete_blob()
+    logger.info("Markdown blob deleted", extra={"blob_name": blob_name})
+
+
+def list_blobs_by_prefix(prefix: str) -> list[str]:
+    """List blob names in the output container matching *prefix*."""
+    container_name = os.environ["OUTPUT_CONTAINER_NAME"]
+    blob_service_client = _get_blob_service_client()
+    container_client = blob_service_client.get_container_client(container_name)
+
+    blob_names: list[str] = []
+    for blob in container_client.list_blobs(name_starts_with=prefix):
+        blob_names.append(blob.name)
+
+    logger.info(
+        "Blobs listed by prefix",
+        extra={"prefix": prefix, "count": len(blob_names)},
+    )
+    return blob_names
