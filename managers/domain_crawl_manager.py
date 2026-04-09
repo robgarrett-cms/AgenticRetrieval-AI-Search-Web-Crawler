@@ -151,7 +151,6 @@ def crawl_domain(config: CrawlConfig) -> DomainCrawlResult:
             )
 
         processed_count += 1
-        result.pages_discovered += 1
 
         # Discover links if within depth limit
         if depth < config.max_depth:
@@ -159,12 +158,11 @@ def crawl_domain(config: CrawlConfig) -> DomainCrawlResult:
             for link in links:
                 if link not in visited:
                     visited.add(link)
-                    result.pages_discovered += 1
-
                     queue.append((link, depth + 1))
 
     # Count URLs that were discovered but not visited (still in visited set beyond processed)
     result.urls_skipped_out_of_scope = 0  # already filtered by discover_links
+    result.pages_discovered = len(visited)
 
     # Stale cleanup
     stale_count = cleanup_stale_blobs(config.domain, visited, crawl_was_capped)

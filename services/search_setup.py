@@ -184,6 +184,7 @@ def ensure_search_resources() -> None:
                 description="Knowledge source for web-crawled markdown content",
                 search_index_parameters=SearchIndexKnowledgeSourceParameters(
                     search_index_name=index_name,
+                    semantic_configuration_name="semantic_config",
                     source_data_fields=[
                         SearchIndexFieldReference(name="id"),
                         SearchIndexFieldReference(name="source_url"),
