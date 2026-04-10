@@ -115,6 +115,7 @@
 
 - [x] T026 [P] Update local.settings.json to add CRAWL_DOMAINS, CRAWL_MAX_DEPTH (default 2), CRAWL_DELAY_SECONDS, CRAWL_MAX_URLS with sample values
 - [x] T027 [P] Update deploy/infra/main.bicep and deploy/infra/modules/functionapp.bicep `crawlMaxDepth` parameter default from 1 to 2
+- [x] T029 Create docs/azure-deployment.md — one-command deployment guide with prerequisites, deploy/teardown commands, parameters, troubleshooting
 - [x] T028 Run quickstart.md validation — start function app, trigger crawl via `POST /api/crawl`, verify response shape matches contract, verify markdown blobs created in output container
 
 **Checkpoint**: Feature complete and validated end-to-end.

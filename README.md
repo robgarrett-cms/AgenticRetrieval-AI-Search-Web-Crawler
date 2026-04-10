@@ -51,6 +51,8 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 ![alt text](ReferenceArchitecture.svg)
 
 ## How To run and deploy
+
+* [Azure Deployment Guide](docs/azure-deployment.md) — one-command deploy and teardown
 * [Local Development and Azure Deployment Guide](docs/local-development-and-deployment.md)
 
  
