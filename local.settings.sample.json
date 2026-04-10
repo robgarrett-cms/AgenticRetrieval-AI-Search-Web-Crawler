@@ -4,7 +4,6 @@
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
     "FUNCTIONS_WORKER_RUNTIME": "python",
     "STORAGE_ACCOUNT_NAME": "<your-storage-account-name>",
-    "INPUT_CONTAINER_NAME": "url-input",
     "OUTPUT_CONTAINER_NAME": "markdown-output",
     "URL_QUEUE_NAME": "url-processing",
     "URL_FETCH_TIMEOUT_SECONDS": "30",
@@ -21,6 +20,10 @@
     "AOAI_GPT_MODEL": "gpt-4o",
     "CHUNK_MAX_TOKENS": "512",
     "CHUNK_OVERLAP_TOKENS": "50",
-    "REASONING_EFFORT": "medium"
+    "REASONING_EFFORT": "medium",
+    "CRAWL_DOMAINS": "[\"https://example.com\"]",
+    "CRAWL_MAX_DEPTH": "2",
+    "CRAWL_DELAY_SECONDS": "1.0",
+    "CRAWL_MAX_URLS": "100"
   }
 }

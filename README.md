@@ -1,6 +1,6 @@
 # AgenticRetrieval-AI-Search-Web-Crawler
 
-An event-driven, serverless pipeline that **crawls web pages from a list of URLs**, converts them to **markdown**, enriches them with **GPT-generated summaries and keywords**, indexes them into **Azure AI Search** with vector embeddings, and exposes them through an **Agentic Retrieval** HTTP endpoint — enabling natural language Q&A with grounded, citation-backed answers over any web content.
+An event-driven, serverless pipeline that **automatically crawls web domains**, converts pages to **markdown**, detects content changes via **hashing**, enriches them with **GPT-generated summaries and keywords**, indexes them into **Azure AI Search** with vector embeddings, and exposes them through an **Agentic Retrieval** HTTP endpoint — enabling natural language Q&A with grounded, citation-backed answers over any web content.
 
 > **Disclaimer**: This project is a **proof-of-concept / learning exercise** and is **not intended for production use**. It is provided as-is without warranty. Use at your own risk. See the [LICENSE](LICENSE) file for terms.
 
@@ -20,25 +20,27 @@ An event-driven, serverless pipeline that **crawls web pages from a list of URLs
 
 Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end pipeline:
 
-1. **UrlToMarkdown** — Triggered when a `.txt` file with URLs is uploaded. Parses the file and enqueues one message per URL to the `url-processing` Storage Queue.
+1. **DomainCrawl** — HTTP POST endpoint (`/api/crawl`) that triggers a BFS crawl of configured seed domains up to a configurable depth (default 2). Discovers same-domain links, fetches pages, converts to markdown, and stores in blob storage. Detects content changes via SHA-256 hashing to skip unchanged pages. Cleans up stale blobs for removed pages.
 2. **ProcessSingleUrl** — Queue trigger that picks up a single URL message, fetches the page, converts HTML to markdown, and stores the `.md` file in the output container. Auto-scales across instances.
 3. **MarkdownToSearchIndex** — Triggered when `.md` files land in the output container. Enriches the document with GPT summary/keywords, chunks the markdown, generates vector embeddings, and pushes documents into an Azure AI Search index configured for **Agentic Retrieval**.
 4. **SearchQuery** — HTTP POST endpoint (`/api/search`) that accepts a question and returns a grounded answer with citations via Agentic Retrieval.
 
 ## Features
 
-- **Event Grid blob triggers** — automatic processing on file upload
-- **Queue-based fan-out** — 1,000 URLs processed in parallel across auto-scaled instances via Storage Queue
-- **HTTP query endpoint** — `POST /api/search` for natural language Q&A over indexed content
-- **Multi-URL support** — one URL per line, processes all independently
+- **Domain-depth crawl** — automatic BFS discovery of same-domain pages up to configurable depth, triggered via `POST /api/crawl`
+- **Content change detection** — SHA-256 hashing of markdown output skips re-processing unchanged pages on re-crawl
+- **Stale content cleanup** — removes markdown blobs for pages no longer discovered on a site
+- **Event Grid blob triggers** — automatic search indexing when markdown files are created/updated
+- **Queue-based processing** — individual URL processing via Storage Queue with auto-scaling
+- **HTTP endpoints** — `POST /api/crawl` for domain crawling, `POST /api/search` for natural language Q&A
 - **HTML → Markdown** — strips boilerplate (scripts, nav, footer) and converts to clean markdown
 - **Markdown → AI Search** — token-aware chunking with vector embeddings (text-embedding-3-large)
 - **Agentic Retrieval** — knowledge source + knowledge base for LLM-powered Q&A with citations
 - **Retry with exponential backoff** — all Azure OpenAI and Search API calls use tenacity-based retry for transient errors (429, timeout)
 - **Thread-safe resource provisioning** — search index/KB auto-creation uses double-checked locking for concurrent blob triggers
 - **Batched API calls** — embeddings batched (16/req), document pushes batched (100/req) for cost and reliability
-- **Poison queue dead-lettering** — URLs that fail 3 times land in `url-processing-poison` for manual inspection
-- **Partial failure tolerance** — unreachable URLs are retried then dead-lettered; remaining URLs still processed
+- **Configurable rate limiting** — delay between requests to avoid overloading target servers
+- **Max URL cap** — configurable limit per domain per crawl run (default 100)
 - **Pydantic models** — structured, validated input/output
 - **VS Code F5 debugging** — launch config included
 
@@ -49,6 +51,8 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 ![alt text](ReferenceArchitecture.svg)
 
 ## How To run and deploy
+
+* [Azure Deployment Guide](docs/azure-deployment.md) — one-command deploy and teardown
 * [Local Development and Azure Deployment Guide](docs/local-development-and-deployment.md)
 
  
@@ -56,21 +60,23 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 ## Project Structure
 
 ```
-├── function_app.py              # Four Azure Functions (UrlToMarkdown + ProcessSingleUrl + MarkdownToSearchIndex + SearchQuery)
+├── function_app.py              # Four Azure Functions (DomainCrawl + ProcessSingleUrl + MarkdownToSearchIndex + SearchQuery)
 ├── host.json                    # Functions host config (queue batchSize, blob parallelism, retry settings)
 ├── requirements.txt             # Pinned Python dependencies
 ├── local.settings.sample.json   # Template for local config
 ├── managers/                    # Orchestration layer (one manager per workflow)
-│   ├── url_processing_manager.py    # URL→Queue + single-URL→Markdown workflow
+│   ├── domain_crawl_manager.py      # BFS domain crawl orchestration
+│   ├── url_processing_manager.py    # Single-URL→Markdown workflow
 │   ├── search_indexing_manager.py   # Markdown→Search Index workflow (with retry)
 │   └── search_query_manager.py      # Agentic Retrieval query workflow
 ├── models/                      # Pydantic input/output models
-│   ├── input_models.py          # URL parsing models
+│   ├── crawl_models.py          # Domain crawl config & result models
 │   ├── output_models.py         # Processing result models
 │   └── search_models.py         # Search document & indexing models
 ├── services/                    # Atomic operations (one responsibility per service)
-│   ├── blob_service.py          # Blob read/write + queue enqueue
-│   ├── url_parser.py            # Text file → URL list
+│   ├── blob_service.py          # Blob write/delete/list + queue enqueue
+│   ├── content_hash_service.py  # SHA-256 content change detection
+│   ├── link_discovery_service.py # URL extraction + normalization
 │   ├── web_crawler.py           # HTTP fetch with size/timeout guards
 │   ├── markdown_converter.py    # HTML → Markdown conversion
 │   ├── chunking_service.py      # Markdown chunking (heading + token-window)
@@ -78,6 +84,7 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 │   ├── enrichment_service.py    # GPT summary/keyword extraction (with retry)
 │   ├── search_indexer.py        # Push documents to Azure AI Search (batched, with retry)
 │   └── search_setup.py          # Auto-create index/KB/knowledge source (thread-safe)
+├── deploy/                      # Bicep infra + PowerShell deploy/teardown scripts
 └── .vscode/                     # VS Code debug & task config
 ```
 
@@ -86,9 +93,12 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 | Environment Variable | Required | Default | Description |
 |---------------------|----------|---------|-------------|
 | `STORAGE_ACCOUNT_NAME` | Yes | — | Azure Storage account |
-| `INPUT_CONTAINER_NAME` | Yes | — | Input container for `.txt` files |
-| `OUTPUT_CONTAINER_NAME` | Yes | — | Output container for `.md` files |
-| `URL_QUEUE_NAME` | No | `url-processing` | Storage Queue name for URL fan-out |
+| `OUTPUT_CONTAINER_NAME` | Yes | `markdown-output` | Output container for `.md` files |
+| `URL_QUEUE_NAME` | No | `url-processing` | Storage Queue name for URL processing |
+| `CRAWL_DOMAINS` | Yes | — | JSON array of seed domain URLs (e.g., `["https://abc.gov"]`) |
+| `CRAWL_MAX_DEPTH` | No | `2` | Max crawl depth (0 = seed page only) |
+| `CRAWL_DELAY_SECONDS` | No | `1.0` | Delay between requests per domain |
+| `CRAWL_MAX_URLS` | No | `100` | Max URLs to process per domain per crawl |
 | `URL_FETCH_TIMEOUT_SECONDS` | No | `30` | HTTP timeout per URL |
 | `MAX_CONTENT_SIZE_BYTES` | No | `5242880` | Max page size (5 MB) |
 | `USER_AGENT` | No | `AgenticRetrieval-WebCrawler/1.0` | HTTP User-Agent header |
@@ -103,7 +113,7 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 | `CHUNK_OVERLAP_TOKENS` | No | `50` | Token overlap between chunks |
 | `REASONING_EFFORT` | No | `medium` | Knowledge base reasoning effort (minimal/low/medium) |
 
-See [quickstart](specs/001-url-markdown-parser/quickstart.md) for detailed setup.
+See [quickstart](specs/010-domain-depth-crawl/quickstart.md) for detailed setup.
 
 
 ## License

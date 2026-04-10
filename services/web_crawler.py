@@ -1,9 +1,28 @@
 import logging
 import os
+import threading
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+_http_client: httpx.Client | None = None
+_http_lock = threading.Lock()
+
+
+def _get_http_client() -> httpx.Client:
+    global _http_client
+    if _http_client is None:
+        with _http_lock:
+            if _http_client is None:
+                timeout_seconds = int(os.environ.get("URL_FETCH_TIMEOUT_SECONDS", "30"))
+                user_agent = os.environ.get("USER_AGENT", "AgenticRetrieval-WebCrawler/1.0")
+                _http_client = httpx.Client(
+                    timeout=timeout_seconds,
+                    follow_redirects=True,
+                    headers={"User-Agent": user_agent},
+                )
+    return _http_client
 
 
 class ContentTooLargeError(Exception):
@@ -20,33 +39,27 @@ class ContentTooLargeError(Exception):
 
 def fetch_url(url: str) -> str:
     """Fetch URL content via httpx with configurable timeout, User-Agent, and size guard."""
-    timeout_seconds = int(os.environ.get("URL_FETCH_TIMEOUT_SECONDS", "30"))
     max_content_size = int(os.environ.get("MAX_CONTENT_SIZE_BYTES", "5242880"))
-    user_agent = os.environ.get("USER_AGENT", "AgenticRetrieval-WebCrawler/1.0")
+    client = _get_http_client()
 
-    with httpx.Client(
-        timeout=timeout_seconds,
-        follow_redirects=True,
-        headers={"User-Agent": user_agent},
-    ) as client:
-        with client.stream("GET", url) as response:
-            response.raise_for_status()
+    with client.stream("GET", url) as response:
+        response.raise_for_status()
 
-            content_length_header = response.headers.get("content-length")
-            if content_length_header and int(content_length_header) > max_content_size:
-                raise ContentTooLargeError(
-                    url, int(content_length_header), max_content_size
-                )
+        content_length_header = response.headers.get("content-length")
+        if content_length_header and int(content_length_header) > max_content_size:
+            raise ContentTooLargeError(
+                url, int(content_length_header), max_content_size
+            )
 
-            chunks: list[bytes] = []
-            total_size = 0
-            for chunk in response.iter_bytes(chunk_size=8192):
-                total_size += len(chunk)
-                if total_size > max_content_size:
-                    raise ContentTooLargeError(url, total_size, max_content_size)
-                chunks.append(chunk)
+        chunks: list[bytes] = []
+        total_size = 0
+        for chunk in response.iter_bytes(chunk_size=8192):
+            total_size += len(chunk)
+            if total_size > max_content_size:
+                raise ContentTooLargeError(url, total_size, max_content_size)
+            chunks.append(chunk)
 
-            html = b"".join(chunks).decode("utf-8", errors="replace")
+        html = b"".join(chunks).decode("utf-8", errors="replace")
 
     logger.info(
         "URL fetched successfully",

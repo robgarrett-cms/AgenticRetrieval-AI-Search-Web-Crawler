@@ -48,6 +48,18 @@ param gptDeploymentName string
 @description('GPT model name')
 param gptModelName string
 
+@description('JSON array of seed domain URLs for crawling')
+param crawlDomains string = '["https://example.com"]'
+
+@description('Maximum crawl depth')
+param crawlMaxDepth int = 2
+
+@description('Delay between requests in seconds')
+param crawlDelaySeconds string = '1.0'
+
+@description('Maximum URLs per domain per crawl')
+param crawlMaxUrls int = 100
+
 // Determine plan properties based on SKU
 var isFlexConsumption = hostingPlanSku == 'FC1'
 var isConsumption = hostingPlanSku == 'Y1'
@@ -135,10 +147,6 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
           value: storageQueueEndpoint
         }
         {
-          name: 'INPUT_CONTAINER_NAME'
-          value: 'url-input'
-        }
-        {
           name: 'OUTPUT_CONTAINER_NAME'
           value: 'markdown-output'
         }
@@ -209,6 +217,22 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         {
           name: 'USER_AGENT'
           value: 'AgenticRetrieval-WebCrawler/1.0'
+        }
+        {
+          name: 'CRAWL_DOMAINS'
+          value: crawlDomains
+        }
+        {
+          name: 'CRAWL_MAX_DEPTH'
+          value: string(crawlMaxDepth)
+        }
+        {
+          name: 'CRAWL_DELAY_SECONDS'
+          value: crawlDelaySeconds
+        }
+        {
+          name: 'CRAWL_MAX_URLS'
+          value: string(crawlMaxUrls)
         }
       ])
     }

@@ -1,4 +1,3 @@
-from models.input_models import SkippedLine, UrlEntry, UrlFileInput
 from models.output_models import MarkdownResult, ProcessingError, ProcessingResult
 from models.search_models import (
     DocumentEnrichment,
@@ -7,11 +6,9 @@ from models.search_models import (
     QueryRequest,
     SearchDocument,
 )
+from models.crawl_models import CrawlConfig, DomainCrawlResult
 
 __all__ = [
-    "UrlEntry",
-    "SkippedLine",
-    "UrlFileInput",
     "MarkdownResult",
     "ProcessingError",
     "ProcessingResult",
@@ -20,4 +17,6 @@ __all__ = [
     "IndexingResult",
     "QueryRequest",
     "DocumentEnrichment",
+    "CrawlConfig",
+    "DomainCrawlResult",
 ]
