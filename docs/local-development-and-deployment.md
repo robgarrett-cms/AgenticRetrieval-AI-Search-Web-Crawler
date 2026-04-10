@@ -11,6 +11,13 @@ keywords:
   - debugging
 ---
 
+## Table of Contents
+
+* [Prerequisites](#prerequisites)
+* [Part 1 — Local Development](#part-1--local-development)
+* [Part 2 — Deploy to Azure](#part-2--deploy-to-azure)
+* [Troubleshooting](#troubleshooting)
+
 ## Prerequisites
 
 * Python 3.11+

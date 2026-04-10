@@ -11,6 +11,20 @@ keywords:
   - infrastructure as code
 ---
 
+## Table of Contents
+
+* [Prerequisites](#prerequisites)
+* [Quick Start](#quick-start)
+* [What Gets Deployed](#what-gets-deployed)
+* [Deploy Script Parameters](#deploy-script-parameters)
+* [Deployment Steps (What the Script Does)](#deployment-steps-what-the-script-does)
+* [Dry Run (What-If)](#dry-run-what-if)
+* [Redeployment](#redeployment)
+* [Testing After Deployment](#testing-after-deployment)
+* [Troubleshooting](#troubleshooting)
+* [Teardown Details](#teardown-details)
+* [Infrastructure Files](#infrastructure-files)
+
 ## Prerequisites
 
 * [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) installed and authenticated (`az login`)

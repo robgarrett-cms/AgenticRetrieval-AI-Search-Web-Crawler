@@ -11,6 +11,16 @@ keywords:
   - architecture
 ---
 
+## Table of Contents
+
+* [Overview](#overview)
+* [Architecture Diagram](#architecture-diagram)
+* [Event-Driven Data Flow](#event-driven-data-flow)
+* [Layered Code Architecture](#layered-code-architecture)
+* [Search Index Schema](#search-index-schema)
+* [Authentication and Security](#authentication-and-security)
+* [Key Design Decisions](#key-design-decisions)
+
 ## Overview
 
 This solution implements an **event-driven, serverless pipeline** that **automatically crawls web domains** (BFS with configurable depth), converts pages to searchable knowledge with **content change detection**, and exposes it through Azure AI Search's **Agentic Retrieval** capability. The architecture follows SOLID and DRY principles with a layered design: thin function triggers delegate to managers (orchestration), which call services (atomic operations), all backed by Pydantic models.
