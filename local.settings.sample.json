@@ -24,6 +24,7 @@
     "CRAWL_DOMAINS": "[\"https://example.com\"]",
     "CRAWL_MAX_DEPTH": "2",
     "CRAWL_DELAY_SECONDS": "1.0",
-    "CRAWL_MAX_URLS": "100"
+    "CRAWL_MAX_URLS": "300",
+    "CRAWL_DISCOVERY_TIMEOUT_SECONDS": "300"
   }
 }

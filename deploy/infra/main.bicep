@@ -51,7 +51,7 @@ param crawlMaxDepth int = 2
 param crawlDelaySeconds string = '1.0'
 
 @description('Maximum number of URLs to process per domain per crawl')
-param crawlMaxUrls int = 100
+param crawlMaxUrls int = 300
 
 @description('Embedding deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
 param embeddingSkuName string = 'GlobalStandard'
@@ -146,6 +146,7 @@ module functionApp 'modules/functionapp.bicep' = {
     crawlMaxDepth: crawlMaxDepth
     crawlDelaySeconds: crawlDelaySeconds
     crawlMaxUrls: crawlMaxUrls
+    crawlDiscoveryTimeoutSeconds: 300
   }
 }
 

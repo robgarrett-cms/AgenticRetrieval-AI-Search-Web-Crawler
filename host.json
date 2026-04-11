@@ -18,9 +18,9 @@
   },
   "extensions": {
     "queues": {
-      "batchSize": 1,
+      "batchSize": 4,
       "newBatchThreshold": 0,
-      "maxDequeueCount": 3,
+      "maxDequeueCount": 5,
       "visibilityTimeout": "00:01:00"
     },
     "blobs": {

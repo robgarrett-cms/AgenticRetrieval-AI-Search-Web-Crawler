@@ -8,6 +8,7 @@ class MarkdownResult(BaseModel):
     output_blob_name: str
     content_length: int
     title: str | None = None
+    skipped: bool = False
 
 
 class ProcessingError(BaseModel):

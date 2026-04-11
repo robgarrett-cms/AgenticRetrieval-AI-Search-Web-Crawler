@@ -261,7 +261,7 @@ while ($readyWait -lt 60) {
         if ($status -eq 'Running') {
             # Also check HTTP reachability (ARM may say Running but app returns 503)
             try {
-                $resp = Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net" -Method HEAD -TimeoutSec 10 -ErrorAction SilentlyContinue
+                $resp = Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net" -Method HEAD -TimeoutSec 10 -UseBasicParsing -ErrorAction SilentlyContinue
                 if ($resp.StatusCode -lt 500) { break }
             } catch {
                 $webErr = $_.Exception.Response.StatusCode.value__
@@ -405,7 +405,7 @@ if ($skipEventGrid) {
     try {
         Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net/api/search?code=$funcKey" `
             -Method POST -Body '{"question":"warmup"}' -ContentType "application/json" `
-            -TimeoutSec 60 -ErrorAction SilentlyContinue | Out-Null
+            -TimeoutSec 60 -UseBasicParsing -ErrorAction SilentlyContinue | Out-Null
     } catch {}
     Write-Host "       Function App is warm." -ForegroundColor Gray
 
