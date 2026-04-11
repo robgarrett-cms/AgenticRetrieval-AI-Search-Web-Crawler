@@ -10,8 +10,7 @@ class CrawlConfig(BaseModel):
     domain: str = ""
     path_prefix: str = ""
     max_depth: int = 2
-    delay_seconds: float = 1.0
-    max_urls: int = 100
+    max_urls: int = 300
 
     @field_validator("max_depth")
     @classmethod
@@ -25,13 +24,6 @@ class CrawlConfig(BaseModel):
     def max_urls_positive(cls, v: int) -> int:
         if v < 1:
             raise ValueError("max_urls must be >= 1")
-        return v
-
-    @field_validator("delay_seconds")
-    @classmethod
-    def delay_non_negative(cls, v: float) -> float:
-        if v < 0:
-            raise ValueError("delay_seconds must be >= 0")
         return v
 
     def model_post_init(self, __context: object) -> None:
@@ -50,4 +42,16 @@ class DomainCrawlResult(BaseModel):
     pages_skipped_unchanged: int = 0
     pages_skipped_error: int = 0
     pages_deleted_stale: int = 0
+    index_documents_deleted: int = 0
+    urls_enqueued: int = 0
+    urls_skipped_non_html: int = 0
+    urls_filtered_depth: int = 0
     urls_skipped_out_of_scope: int = 0
+    discovery_timed_out: bool = False
+
+
+class UrlQueueMessage(BaseModel):
+    """Queue message payload for a single URL to process."""
+
+    url: str
+    domain: str

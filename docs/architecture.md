@@ -104,20 +104,32 @@ This solution implements an **event-driven, serverless pipeline** that **automat
 
 ## Event-Driven Data Flow
 
-The pipeline is fully event-driven. No polling, no scheduled jobs — every action is triggered by an event.
+The pipeline is fully event-driven. No polling, no scheduled jobs — every action is triggered by an event. On cold start, `ensure_search_resources()` pre-creates the search index, knowledge source, and knowledge base to avoid race conditions when multiple triggers fire simultaneously.
 
-### Stage 1 — Domain Crawl (DomainCrawl)
+### Stage 1 — Domain Discovery & Queue Fan-Out (DomainCrawl)
 
 | Step | Action | Component |
 | ---- | ------ | --------- |
-| 1    | Operator triggers `POST /api/crawl` (optionally overriding domains, depth, delay, max_urls) | HTTP Client |
+| 1    | Operator triggers `POST /api/crawl` (optionally overriding domains, depth, max_urls) | HTTP Client |
 | 2    | `DomainCrawl` function delegates to `domain_crawl_manager` which reads seed domains from `CRAWL_DOMAINS` | Function App |
-| 3    | For each seed domain, BFS crawl starts: fetch seed page, discover same-domain links, enforce depth limit (default 2) | `domain_crawl_manager` |
-| 4    | Each fetched page is converted to markdown and a SHA-256 content hash is computed | `markdown_converter`, `content_hash_service` |
-| 5    | If the hash matches the previously stored hash, the page is skipped (unchanged) | `content_hash_service` |
-| 6    | New or changed pages are stored as `.md` blobs in `markdown-output` with `content_hash` metadata | `blob_service` |
-| 7    | After BFS completes, stale blobs (URLs no longer discovered) are deleted (skipped if max URL cap was reached) | `blob_service` |
-| 8    | Response returns per-domain statistics: pages discovered, processed, skipped, deleted | Function App |
+| 3    | For each seed domain, BFS discovery starts: fetch HTML for link extraction only, discover same-domain links, enforce depth limit (default 2) and max URL limit (default 300) | `domain_crawl_manager` |
+| 4    | Discovered links are filtered: non-HTML file extensions (.pdf, .mp3, .aspx, .docx, .jpg, etc.) are excluded; URLs whose path depth exceeds `CRAWL_MAX_DEPTH` are excluded | `link_discovery_service` |
+| 5    | BFS enforces a configurable discovery timeout (`CRAWL_DISCOVERY_TIMEOUT_SECONDS`, default 300s) — stops early if exceeded | `domain_crawl_manager` |
+| 6    | All discovered URLs are enqueued to the `url-processing` queue as individual messages | `queue_service` |
+| 7    | After enqueue completes, stale blobs and their search index entries (URLs no longer discovered) are deleted (skipped if max URL cap or timeout was reached) | `blob_service`, `search_indexer` |
+| 8    | Response returns immediately with per-domain statistics: URLs discovered, enqueued, filtered counts, stale deleted, capped/timed out | Function App |
+
+### Stage 1b — URL Processing (ProcessSingleUrl — Queue Workers)
+
+| Step | Action | Component |
+| ---- | ------ | --------- |
+| 1    | Queue worker dequeues a URL message from `url-processing` (parallelism controlled by `host.json` `batchSize: 4`) | Function App |
+| 2    | HTML is fetched; if Content-Type is not `text/html`, the URL is skipped (non-HTML safety net) | `web_crawler` |
+| 3    | HTML is converted to markdown | `markdown_converter` |
+| 4    | A SHA-256 content hash is computed and compared to the stored hash | `content_hash_service` |
+| 5    | If the hash matches the previously stored hash, the URL is skipped (unchanged) | `content_hash_service` |
+| 6    | If content changed: search index entries are deleted first, then the blob, then a new blob is stored | `purge_helpers`, `blob_service` |
+| 7    | New/changed pages are stored as `.md` blobs in `markdown-output` with `content_hash` metadata | `blob_service` |
 
 ### Stage 2 — Enrichment and Indexing (MarkdownToSearchIndex)
 
@@ -208,16 +220,9 @@ The `boost_summary` profile weights summary matches highest.
 
 ## Authentication and Security
 
-All Azure service communication uses **Managed Identity** via `DefaultAzureCredential`. No API keys or connection strings in application code.
+All Azure service communication uses **Managed Identity** via `DefaultAzureCredential`. No API keys or connection strings in application code. No Azure AD app registrations are required — the solution uses System-Assigned Managed Identities exclusively.
 
-| Identity              | Role                              | Resource                |
-| --------------------- | --------------------------------- | ----------------------- |
-| Your user identity    | Storage Blob Data Owner           | Storage Account         |
-| Your user identity    | Storage Queue Data Contributor    | Storage Account         |
-| Your user identity    | Search Index Data Contributor     | Azure AI Search         |
-| Your user identity    | Search Service Contributor        | Azure AI Search         |
-| Your user identity    | Cognitive Services OpenAI User    | Azure OpenAI            |
-| AI Search managed ID  | Cognitive Services OpenAI User    | Azure OpenAI            |
+For the complete RBAC role assignment matrix (application, service-to-service, deployer, and local development), see **[Permissions and Roles Reference](permissions-and-roles.md)**.
 
 ## Key Design Decisions
 

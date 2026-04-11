@@ -37,6 +37,17 @@ class ContentTooLargeError(Exception):
         )
 
 
+class NonHtmlContentError(Exception):
+    """Raised when the URL serves non-HTML content."""
+
+    def __init__(self, url: str, content_type: str) -> None:
+        self.url = url
+        self.content_type = content_type
+        super().__init__(
+            f"Non-HTML content at {url}: {content_type}"
+        )
+
+
 def fetch_url(url: str) -> str:
     """Fetch URL content via httpx with configurable timeout, User-Agent, and size guard."""
     max_content_size = int(os.environ.get("MAX_CONTENT_SIZE_BYTES", "5242880"))
@@ -44,6 +55,11 @@ def fetch_url(url: str) -> str:
 
     with client.stream("GET", url) as response:
         response.raise_for_status()
+
+        # Reject non-HTML content types
+        content_type = response.headers.get("content-type", "")
+        if content_type and "text/html" not in content_type.lower():
+            raise NonHtmlContentError(url, content_type)
 
         content_length_header = response.headers.get("content-length")
         if content_length_header and int(content_length_header) > max_content_size:

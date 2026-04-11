@@ -58,7 +58,10 @@ param crawlMaxDepth int = 2
 param crawlDelaySeconds string = '1.0'
 
 @description('Maximum URLs per domain per crawl')
-param crawlMaxUrls int = 100
+param crawlMaxUrls int = 300
+
+@description('Discovery timeout in seconds')
+param crawlDiscoveryTimeoutSeconds int = 300
 
 // Determine plan properties based on SKU
 var isFlexConsumption = hostingPlanSku == 'FC1'
@@ -233,6 +236,10 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         {
           name: 'CRAWL_MAX_URLS'
           value: string(crawlMaxUrls)
+        }
+        {
+          name: 'CRAWL_DISCOVERY_TIMEOUT_SECONDS'
+          value: string(crawlDiscoveryTimeoutSeconds)
         }
       ])
     }

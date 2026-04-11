@@ -15,9 +15,18 @@ from managers.url_processing_manager import process_single_url
 from managers.domain_crawl_manager import parse_crawl_config, run_crawl
 from models import ProcessingError
 from models.search_models import QueryRequest
+from services.search_setup import ensure_search_resources
 
 app = func.FunctionApp()
 logger = logging.getLogger(__name__)
+
+# Pre-create search index, knowledge source, and knowledge base at cold start
+# to avoid cross-process race conditions when multiple blob triggers fire simultaneously.
+try:
+    ensure_search_resources()
+    logger.info("Search resources verified at startup")
+except Exception as exc:
+    logger.warning("Search resource pre-creation failed at startup — will retry on first invocation: %s", exc)
 
 
 @app.function_name("ProcessSingleUrl")
@@ -27,22 +36,22 @@ logger = logging.getLogger(__name__)
     connection="AzureWebJobsStorage",
 )
 def process_single_url_trigger(msg: func.QueueMessage) -> None:
-    """Trigger: queue message with a single URL → fetch, convert, store as markdown blob."""
+    """Trigger: queue message with a single URL -> fetch, convert, hash check, store as markdown blob."""
     start_time = time.time()
 
     raw_body = msg.get_body().decode("utf-8")
     try:
         decoded = base64.b64decode(raw_body).decode("utf-8")
         payload = json.loads(decoded)
-    except Exception:
+    except (ValueError, json.JSONDecodeError):
         payload = json.loads(raw_body)
 
     url_str = payload["url"]
-    source_blob_name = payload.get("source_blob_name", "unknown")
+    domain = payload.get("domain", "unknown")
 
-    logger.info("ProcessSingleUrl triggered", extra={"url": url_str, "source_blob_name": source_blob_name})
+    logger.info("ProcessSingleUrl triggered", extra={"url": url_str, "domain": domain})
 
-    result = process_single_url(url_str, source_blob_name)
+    result = process_single_url(url_str, domain)
 
     processing_time = round(time.time() - start_time, 2)
     if isinstance(result, ProcessingError):
@@ -53,6 +62,13 @@ def process_single_url_trigger(msg: func.QueueMessage) -> None:
             extra={"url": url_str, "error_type": result.error_type, "error_message": result.error_message, "processing_time_seconds": processing_time},
         )
         raise RuntimeError(f"URL processing failed: {result.error_message}")
+
+    if getattr(result, "skipped", False):
+        logger.info(
+            "ProcessSingleUrl skipped -- content unchanged",
+            extra={"url": url_str, "processing_time_seconds": processing_time},
+        )
+        return
 
     logger.info(
         "ProcessSingleUrl complete",
