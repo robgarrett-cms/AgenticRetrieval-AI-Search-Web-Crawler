@@ -18,13 +18,13 @@
   },
   "extensions": {
     "queues": {
-      "batchSize": 4,
+      "batchSize": 2,
       "newBatchThreshold": 0,
       "maxDequeueCount": 5,
-      "visibilityTimeout": "00:01:00"
+      "visibilityTimeout": "00:02:00"
     },
     "blobs": {
-      "maxDegreeOfParallelism": 5
+      "maxDegreeOfParallelism": 2
     }
   },
   "extensionBundle": {

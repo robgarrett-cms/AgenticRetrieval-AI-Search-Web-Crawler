@@ -45,6 +45,12 @@ class DocumentEnrichment(BaseModel):
     summary: str
     keywords: list[str]
     summary_embedding: list[float]
+    propositions: list[str] = []
+    entities_organizations: list[str] = []
+    entities_programs: list[str] = []
+    entities_dates: list[str] = []
+    entities_locations: list[str] = []
+    entities_regulations: list[str] = []
 
 
 class IndexingResult(BaseModel):

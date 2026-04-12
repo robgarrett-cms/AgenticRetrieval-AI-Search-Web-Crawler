@@ -45,10 +45,10 @@ def _truncate_by_tokens(content: str, max_tokens: int = 28000) -> str:
 
 
 @retry(
-    stop=stop_after_attempt(5),
-    wait=wait_exponential(multiplier=1, min=2, max=60),
-    retry=retry_if_exception_type((RateLimitError, APITimeoutError)),
-    before_sleep=lambda rs: logger.warning("Enrichment GPT call retrying (attempt %d)", rs.attempt_number),
+    stop=stop_after_attempt(8),
+    wait=wait_exponential(multiplier=2, min=4, max=120),
+    retry=retry_if_exception_type((RateLimitError, APITimeoutError, json.JSONDecodeError)),
+    before_sleep=lambda rs: logger.warning("Enrichment GPT call retrying (attempt %d): %s", rs.attempt_number, rs.outcome.exception()),
 )
 def enrich_document(content: str) -> DocumentEnrichment:
     """Generate a summary and extract keywords from markdown content, plus summary embedding."""
@@ -76,18 +76,46 @@ def enrich_document(content: str) -> DocumentEnrichment:
     parsed = json.loads(raw)
     summary = parsed.get("summary", content[:500])
     keywords = parsed.get("keywords", [])
+    propositions = parsed.get("propositions", [])
 
-    # Generate embedding for the summary
-    summary_embeddings = generate_embeddings([summary])
+    # Parse entities with graceful defaults
+    entities = parsed.get("entities", {})
+    entities_organizations = entities.get("organizations", [])
+    entities_programs = entities.get("programs", [])
+    entities_dates = entities.get("dates", [])
+    entities_locations = entities.get("locations", [])
+    entities_regulations = entities.get("regulations", [])
+
+    # Concatenate narrative + propositions for richer summary
+    if propositions:
+        combined_summary = summary + "\n\nKey Facts:\n" + "\n".join(propositions)
+    else:
+        combined_summary = summary
+
+    # Generate embedding for the combined summary
+    summary_embeddings = generate_embeddings([combined_summary])
     summary_embedding = summary_embeddings[0]
 
     logger.info(
         "Document enriched",
-        extra={"summary_length": len(summary), "keyword_count": len(keywords)},
+        extra={
+            "summary_length": len(combined_summary),
+            "keyword_count": len(keywords),
+            "proposition_count": len(propositions),
+            "entity_org_count": len(entities_organizations),
+            "entity_program_count": len(entities_programs),
+            "entity_date_count": len(entities_dates),
+        },
     )
 
     return DocumentEnrichment(
-        summary=summary,
+        summary=combined_summary,
         keywords=keywords,
         summary_embedding=summary_embedding,
+        propositions=propositions,
+        entities_organizations=entities_organizations,
+        entities_programs=entities_programs,
+        entities_dates=entities_dates,
+        entities_locations=entities_locations,
+        entities_regulations=entities_regulations,
     )

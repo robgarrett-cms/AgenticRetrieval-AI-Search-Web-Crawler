@@ -123,7 +123,7 @@ The pipeline is fully event-driven. No polling, no scheduled jobs — every acti
 
 | Step | Action | Component |
 | ---- | ------ | --------- |
-| 1    | Queue worker dequeues a URL message from `url-processing` (parallelism controlled by `host.json` `batchSize: 4`) | Function App |
+| 1    | Queue worker dequeues a URL message from `url-processing` (parallelism controlled by `host.json` `batchSize: 2`) | Function App |
 | 2    | HTML is fetched; if Content-Type is not `text/html`, the URL is skipped (non-HTML safety net) | `web_crawler` |
 | 3    | HTML is converted to markdown | `markdown_converter` |
 | 4    | A SHA-256 content hash is computed and compared to the stored hash | `content_hash_service` |
