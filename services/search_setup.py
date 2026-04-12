@@ -130,6 +130,12 @@ def ensure_search_resources() -> None:
                     SearchField(name="source_url", type="Edm.String", filterable=True, sortable=False),
                     SearchField(name="source_file_name", type="Edm.String", filterable=True, sortable=False),
                     SearchField(name="chunk_index", type="Edm.Int32", filterable=True, sortable=True),
+                    SearchField(name="entities_organizations", type="Collection(Edm.String)", filterable=True, searchable=True, sortable=False),
+                    SearchField(name="entities_programs", type="Collection(Edm.String)", filterable=True, searchable=True, sortable=False),
+                    SearchField(name="entities_dates", type="Collection(Edm.String)", filterable=True, searchable=False, sortable=False),
+                    SearchField(name="entities_locations", type="Collection(Edm.String)", filterable=True, searchable=True, sortable=False),
+                    SearchField(name="entities_regulations", type="Collection(Edm.String)", filterable=True, searchable=True, sortable=False),
+                    SearchField(name="relationships", type="Collection(Edm.String)", filterable=False, searchable=True, sortable=False),
                 ],
                 vector_search=VectorSearch(
                     profiles=[VectorSearchProfile(name="hnsw_profile", algorithm_configuration_name="hnsw_alg", vectorizer_name="aoai_vectorizer")],
@@ -152,11 +158,12 @@ def ensure_search_resources() -> None:
                             name="semantic_config",
                             prioritized_fields=SemanticPrioritizedFields(
                                 content_fields=[
-                                    SemanticField(field_name="summary"),
                                     SemanticField(field_name="page_chunk"),
+                                    SemanticField(field_name="summary"),
                                 ],
                                 keywords_fields=[
                                     SemanticField(field_name="keywords"),
+                                    SemanticField(field_name="entities_programs"),
                                 ],
                             ),
                         )
@@ -166,7 +173,7 @@ def ensure_search_resources() -> None:
                     ScoringProfile(
                         name="boost_summary",
                         text_weights=TextWeights(
-                            weights={"summary": 5, "page_chunk": 2},
+                            weights={"page_chunk": 5, "summary": 3},
                         ),
                     ),
                 ],
@@ -193,6 +200,8 @@ def ensure_search_resources() -> None:
                         SearchIndexFieldReference(name="summary"),
                         SearchIndexFieldReference(name="page_chunk"),
                         SearchIndexFieldReference(name="keywords"),
+                        SearchIndexFieldReference(name="entities_programs"),
+                        SearchIndexFieldReference(name="relationships"),
                     ],
                 ),
             )

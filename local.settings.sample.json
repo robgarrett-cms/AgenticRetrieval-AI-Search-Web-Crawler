@@ -20,7 +20,7 @@
     "AOAI_GPT_MODEL": "gpt-4o",
     "CHUNK_MAX_TOKENS": "512",
     "CHUNK_OVERLAP_TOKENS": "50",
-    "REASONING_EFFORT": "medium",
+    "REASONING_EFFORT": "low",
     "CRAWL_DOMAINS": "[\"https://example.com\"]",
     "CRAWL_MAX_DEPTH": "2",
     "CRAWL_DELAY_SECONDS": "1.0",

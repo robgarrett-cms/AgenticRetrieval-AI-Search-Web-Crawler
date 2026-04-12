@@ -206,10 +206,6 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
           value: '50'
         }
         {
-          name: 'REASONING_EFFORT'
-          value: 'medium'
-        }
-        {
           name: 'URL_FETCH_TIMEOUT_SECONDS'
           value: '30'
         }
@@ -240,6 +236,10 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         {
           name: 'CRAWL_DISCOVERY_TIMEOUT_SECONDS'
           value: string(crawlDiscoveryTimeoutSeconds)
+        }
+        {
+          name: 'REASONING_EFFORT'
+          value: 'low'
         }
       ])
     }

@@ -47,7 +47,8 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
     except Exception as exc:
         logger.error(
             "Document enrichment failed — aborting indexing",
-            extra={"source_file_name": source_file_name, "error": str(exc)},
+            exc_info=True,
+            extra={"source_file_name": source_file_name, "error": str(exc), "error_type": type(exc).__name__},
         )
         return None
 
@@ -64,7 +65,8 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
     except Exception as exc:
         logger.error(
             "Embedding generation failed — aborting indexing",
-            extra={"source_file_name": source_file_name, "error": str(exc)},
+            exc_info=True,
+            extra={"source_file_name": source_file_name, "error": str(exc), "error_type": type(exc).__name__},
         )
         return None
 
@@ -85,6 +87,12 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
             "source_url": chunk.source_url,
             "source_file_name": chunk.source_file_name,
             "chunk_index": chunk.chunk_index,
+            "entities_organizations": enrichment.entities_organizations,
+            "entities_programs": enrichment.entities_programs,
+            "entities_dates": enrichment.entities_dates,
+            "entities_locations": enrichment.entities_locations,
+            "entities_regulations": enrichment.entities_regulations,
+            "relationships": enrichment.propositions,
         })
 
     indexed_count, failed_count = push_documents(documents)

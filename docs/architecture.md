@@ -123,7 +123,7 @@ The pipeline is fully event-driven. No polling, no scheduled jobs — every acti
 
 | Step | Action | Component |
 | ---- | ------ | --------- |
-| 1    | Queue worker dequeues a URL message from `url-processing` (parallelism controlled by `host.json` `batchSize: 4`) | Function App |
+| 1    | Queue worker dequeues a URL message from `url-processing` (parallelism controlled by `host.json` `batchSize: 2`) | Function App |
 | 2    | HTML is fetched; if Content-Type is not `text/html`, the URL is skipped (non-HTML safety net) | `web_crawler` |
 | 3    | HTML is converted to markdown | `markdown_converter` |
 | 4    | A SHA-256 content hash is computed and compared to the stored hash | `content_hash_service` |
@@ -136,12 +136,13 @@ The pipeline is fully event-driven. No polling, no scheduled jobs — every acti
 | Step | Action | Component |
 | ---- | ------ | --------- |
 | 1    | The `.md` blob creation fires another `BlobCreated` event | Event Grid |
-| 2    | The `MarkdownToSearchIndex` function triggers | Function App |
-| 3    | A GPT call generates a document summary and extracts keywords | `enrichment_service` → Azure OpenAI |
-| 4    | The markdown is chunked by headings with token-window fallback | `chunking_service` |
-| 5    | Vector embeddings are generated for each chunk and the summary (batched, max 16 per API call, with retry) | `embedding_service` → Azure OpenAI |
-| 6    | The search index, knowledge source, and knowledge base are auto-created if missing (thread-safe with double-checked locking) | `search_setup` service |
-| 7    | Documents are pushed to the index with upsert semantics (batched, max 100 per request, with retry) | `search_indexer` service |
+| 2    | The `MarkdownToSearchIndex` function triggers (parallelism controlled by `host.json` `maxDegreeOfParallelism: 2`) | Function App |
+| 3    | A GPT call generates: (a) narrative summary (10-20 sentences with dates, acronyms, program names), (b) 20-40 atomic propositions, (c) structured entities (organizations, programs, dates, locations, regulations), (d) 15-30 keywords. Retry: 8 attempts, exponential backoff 4-120s | `enrichment_service` |
+| 4    | Narrative + propositions are concatenated into the `summary` field; embedding generated from combined text | `enrichment_service` |
+| 5    | The markdown is chunked by headings with token-window fallback | `chunking_service` |
+| 6    | Vector embeddings are generated for each chunk (batched, max 16 per API call, with retry) | `embedding_service` |
+| 7    | The search index, knowledge source, and knowledge base are auto-created if missing (thread-safe with double-checked locking) | `search_setup` service |
+| 8    | Documents are pushed to the index with entity fields denormalized per chunk (batched, max 100 per request, with retry) | `search_indexer` service |
 
 ### Stage 3 — Agentic Retrieval Query (SearchQuery)
 
@@ -183,8 +184,10 @@ The codebase follows a strict layered architecture enforced by the project const
 │  • Pydantic models for input, output, search documents  │
 ├─────────────────────────────────────────────────────────┤
 │  prompts/  (Prompt Constants)                            │
-│  • enrichment.py — GPT system prompt for summary/keywords│
-│  • knowledge_base.py — answer instructions               │
+│  • enrichment.py — GPT prompt for summary, propositions,│
+│    entity extraction, and keywords                       │
+│  • knowledge_base.py — answer instructions (facts-only,  │
+│    polite decline, prompt injection protection)           │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -192,31 +195,41 @@ The codebase follows a strict layered architecture enforced by the project const
 
 The Azure AI Search index is enriched with document-level context attached to every chunk.
 
-| Field              | Type                    | Purpose                          |
-| ------------------ | ----------------------- | -------------------------------- |
-| `id`               | Edm.String (key)        | Deterministic hash of URL+chunk  |
-| `page_chunk`       | Edm.String              | Markdown text of the chunk       |
-| `page_embedding`   | Collection(Edm.Single)  | 3072-dim vector for the chunk    |
-| `summary`          | Edm.String              | GPT-generated document summary   |
-| `summary_embedding`| Collection(Edm.Single)  | 3072-dim vector for the summary  |
-| `keywords`         | Collection(Edm.String)  | Extracted keyphrases             |
-| `source_url`       | Edm.String              | Original crawled URL             |
-| `source_file_name` | Edm.String              | Markdown blob name               |
-| `chunk_index`      | Edm.Int32               | Position within the document     |
+| Field              | Type                    | Filterable | Searchable | Purpose                          |
+| ------------------ | ----------------------- | ---------- | ---------- | -------------------------------- |
+| `id`               | Edm.String (key)        | Yes        | --         | Deterministic hash of URL+chunk  |
+| `page_chunk`       | Edm.String              | No         | Yes        | Markdown text of the chunk       |
+| `page_embedding`   | Collection(Edm.Single)  | --         | --         | 3072-dim vector for the chunk    |
+| `summary`          | Edm.String              | No         | Yes        | Narrative + propositions (combined) |
+| `summary_embedding`| Collection(Edm.Single)  | --         | --         | 3072-dim vector for the summary  |
+| `keywords`         | Collection(Edm.String)  | Yes        | Yes        | Extracted keyphrases (15-30)     |
+| `source_url`       | Edm.String              | Yes        | No         | Original crawled URL             |
+| `source_file_name` | Edm.String              | Yes        | No         | Markdown blob name               |
+| `chunk_index`      | Edm.Int32               | Yes        | No         | Position within the document     |
+| `entities_organizations` | Collection(Edm.String) | Yes   | Yes        | Organization/agency names        |
+| `entities_programs`| Collection(Edm.String)  | Yes        | Yes        | Program/policy/initiative names  |
+| `entities_dates`   | Collection(Edm.String)  | Yes        | No         | Dates in YYYY-MM-DD format       |
+| `entities_locations`| Collection(Edm.String) | Yes        | Yes        | Geographic locations             |
+| `entities_regulations`| Collection(Edm.String)| Yes        | Yes        | Regulatory references            |
+| `relationships`    | Collection(Edm.String)  | No         | Yes        | Atomic propositions for search   |
 
 ### Semantic Configuration
 
-* **Content fields** (priority order): `summary`, `page_chunk`
-* **Keyword fields**: `keywords`
+* **Content fields** (priority order): `page_chunk`, `summary`
+* **Keyword fields**: `keywords`, `entities_programs`
 
 ### Scoring Profile
 
-The `boost_summary` profile weights summary matches highest.
+The `boost_summary` profile weights chunk matches highest for detail-oriented queries.
 
 | Field        | Weight |
 | ------------ | ------ |
-| `summary`    | 5      |
-| `page_chunk` | 2      |
+| `page_chunk` | 5      |
+| `summary`    | 3      |
+
+### Knowledge Source Search Fields
+
+The knowledge source searches across: `summary`, `page_chunk`, `keywords`, `entities_programs`, `relationships`.
 
 ## Authentication and Security
 
