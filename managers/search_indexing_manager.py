@@ -65,7 +65,8 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
     except Exception as exc:
         logger.error(
             "Embedding generation failed — aborting indexing",
-            extra={"source_file_name": source_file_name, "error": str(exc)},
+            exc_info=True,
+            extra={"source_file_name": source_file_name, "error": str(exc), "error_type": type(exc).__name__},
         )
         return None
 
