@@ -52,7 +52,7 @@ def normalize_url(base_url: str, href: str) -> str | None:
     normalized = urlunparse((
         parsed.scheme.lower(),
         parsed.netloc.lower(),
-        parsed.path,
+        parsed.path.rstrip("/") or "/",  # normalize trailing slash: /foo/ → /foo, but keep root /
         parsed.params,
         parsed.query,
         "",  # strip fragment

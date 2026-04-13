@@ -26,7 +26,7 @@ def _get_blob_service_client() -> BlobServiceClient:
     return _blob_service_client
 
 
-def write_markdown_blob(blob_name: str, content: str, source_url: str, content_hash: str = "") -> None:
+def write_markdown_blob(blob_name: str, content: str, source_url: str, content_hash: str = "", run_id: str = "") -> None:
     """Upload markdown content to the output container with source_url metadata."""
     container_name = os.environ["OUTPUT_CONTAINER_NAME"]
     blob_service_client = _get_blob_service_client()
@@ -36,6 +36,8 @@ def write_markdown_blob(blob_name: str, content: str, source_url: str, content_h
     metadata = {"source_url": source_url}
     if content_hash:
         metadata["content_hash"] = content_hash
+    if run_id:
+        metadata["run_id"] = run_id
 
     blob_client.upload_blob(
         content,
@@ -93,3 +95,25 @@ def list_blobs_by_prefix(prefix: str) -> list[str]:
         extra={"prefix": prefix, "count": len(blob_names)},
     )
     return blob_names
+
+
+def write_log_blob(container_name: str, blob_name: str, content: str) -> None:
+    """Write a JSON log payload to the specified container (Tier 2 fallback).
+
+    Used by :class:`services.cosmos_service.CosmosLogService` when Cosmos DB
+    writes fail.  The blob path follows
+    ``{container}/{YYYY-MM-DD}/{uuid}.json``.
+    """
+    blob_service_client = _get_blob_service_client()
+    blob_client = blob_service_client.get_blob_client(
+        container=container_name, blob=blob_name
+    )
+    blob_client.upload_blob(
+        content,
+        overwrite=True,
+        content_settings=ContentSettings(content_type="application/json; charset=utf-8"),
+    )
+    logger.info(
+        "Log blob written (Tier 2 fallback)",
+        extra={"container": container_name, "blob_name": blob_name, "content_length": len(content)},
+    )

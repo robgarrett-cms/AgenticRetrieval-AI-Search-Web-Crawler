@@ -63,6 +63,12 @@ param crawlMaxUrls int = 300
 @description('Discovery timeout in seconds')
 param crawlDiscoveryTimeoutSeconds int = 300
 
+@description('Cosmos DB endpoint (empty = skip Cosmos logging)')
+param cosmosEndpoint string = ''
+
+@description('Cosmos DB database name')
+param cosmosDatabaseName string = ''
+
 // Determine plan properties based on SKU
 var isFlexConsumption = hostingPlanSku == 'FC1'
 var isConsumption = hostingPlanSku == 'Y1'
@@ -240,6 +246,14 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         {
           name: 'REASONING_EFFORT'
           value: 'low'
+        }
+        {
+          name: 'COSMOS_ENDPOINT'
+          value: cosmosEndpoint
+        }
+        {
+          name: 'COSMOS_DATABASE_NAME'
+          value: cosmosDatabaseName
         }
       ])
     }

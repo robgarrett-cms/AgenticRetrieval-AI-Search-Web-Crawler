@@ -28,10 +28,24 @@ def _ensure_search_resources_with_retry() -> None:
     ensure_search_resources()
 
 
-def process_markdown_to_index(content: str, source_file_name: str) -> IndexingResult | None:
+def _build_result(source_file_name: str, start_time: float, total_chunks: int, indexed_count: int, failed_count: int, step_logs: dict) -> IndexingResult:
+    """Build an IndexingResult with step_logs attached for partial failures."""
+    processing_time = round(time.time() - start_time, 2)
+    result = IndexingResult(
+        source_file_name=source_file_name,
+        total_chunks=total_chunks,
+        indexed_count=indexed_count,
+        failed_count=failed_count,
+        processing_time_seconds=processing_time,
+        step_logs=step_logs,
+    )
+    return result
+
+
+def process_markdown_to_index(content: str, source_file_name: str, run_id: str = "") -> IndexingResult | None:
     """Enrich, chunk, embed, and push markdown to search index.
 
-    Returns an IndexingResult, or None if there was nothing to index.
+    Returns an IndexingResult (with step_logs dict), or None if there was nothing to index.
     """
     start_time = time.time()
 
@@ -41,34 +55,62 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
 
     source_url = read_blob_metadata(source_file_name)["source_url"]
 
+    step_logs: dict = {}
+
     # Generate document-level enrichments (summary + keywords + summary embedding)
+    enrich_start = time.time()
     try:
         enrichment = enrich_document(content)
+        enrich_time = round(time.time() - enrich_start, 2)
+        step_logs["enrichment"] = {
+            "status": "success",
+            "processing_time_s": enrich_time,
+            "summary_length": len(enrichment.summary),
+            "keyword_count": len(enrichment.keywords),
+            "proposition_count": len(enrichment.propositions),
+            "entity_org_count": len(enrichment.entities_organizations),
+            "entity_program_count": len(enrichment.entities_programs),
+            "entity_date_count": len(enrichment.entities_dates),
+        }
     except Exception as exc:
+        enrich_time = round(time.time() - enrich_start, 2)
+        step_logs["enrichment"] = {"status": "failed", "processing_time_s": enrich_time, "error": str(exc)}
         logger.error(
             "Document enrichment failed — aborting indexing",
             exc_info=True,
             extra={"source_file_name": source_file_name, "error": str(exc), "error_type": type(exc).__name__},
         )
-        return None
+        # Return a partial result so the caller can still log the failure with step details
+        return _build_result(source_file_name, start_time, 0, 0, 0, step_logs)
 
     # Chunk the markdown
+    chunk_start = time.time()
     chunks = chunk_markdown(content, source_url, source_file_name)
+    chunk_time = round(time.time() - chunk_start, 2)
+    total_tokens = sum(c.token_count for c in chunks)
     if not chunks:
+        step_logs["chunking"] = {"status": "failed", "processing_time_s": chunk_time, "chunk_count": 0, "error": "No chunks produced"}
         logger.warning("No chunks produced from markdown", extra={"source_file_name": source_file_name})
-        return None
+        return _build_result(source_file_name, start_time, 0, 0, 0, step_logs)
+    step_logs["chunking"] = {"status": "success", "processing_time_s": chunk_time, "chunk_count": len(chunks), "total_tokens": total_tokens}
 
     # Generate chunk embeddings
+    embed_start = time.time()
     try:
         chunk_texts = [c.chunk_text for c in chunks]
         embeddings = generate_embeddings(chunk_texts)
+        embed_time = round(time.time() - embed_start, 2)
+        batch_count = (len(chunk_texts) + 15) // 16  # 16 per batch
+        step_logs["embedding"] = {"status": "success", "processing_time_s": embed_time, "chunk_count": len(embeddings), "batch_count": batch_count}
     except Exception as exc:
+        embed_time = round(time.time() - embed_start, 2)
+        step_logs["embedding"] = {"status": "failed", "processing_time_s": embed_time, "error": str(exc)}
         logger.error(
             "Embedding generation failed — aborting indexing",
             exc_info=True,
             extra={"source_file_name": source_file_name, "error": str(exc), "error_type": type(exc).__name__},
         )
-        return None
+        return _build_result(source_file_name, start_time, len(chunks), 0, 0, step_logs)
 
     # Ensure search resources exist (thread-safe, with retry for transient errors)
     _ensure_search_resources_with_retry()
@@ -95,7 +137,11 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
             "relationships": enrichment.propositions,
         })
 
+    push_start = time.time()
     indexed_count, failed_count = push_documents(documents)
+    push_time = round(time.time() - push_start, 2)
+    push_status = "success" if failed_count == 0 else "partial"
+    step_logs["push"] = {"status": push_status, "processing_time_s": push_time, "indexed_count": indexed_count, "failed_count": failed_count}
 
     processing_time = round(time.time() - start_time, 2)
     indexing_result = IndexingResult(
@@ -104,7 +150,9 @@ def process_markdown_to_index(content: str, source_file_name: str) -> IndexingRe
         indexed_count=indexed_count,
         failed_count=failed_count,
         processing_time_seconds=processing_time,
+        step_logs=step_logs,
     )
+    indexing_result.step_logs = step_logs
 
     logger.info(
         "Indexing complete",

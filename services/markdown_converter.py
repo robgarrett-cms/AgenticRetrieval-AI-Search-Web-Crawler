@@ -44,6 +44,11 @@ def url_to_blob_name(url: str) -> str:
     parsed = urlparse(url)
     path = parsed.path.strip("/")
     raw_name = f"{parsed.netloc}-{path}" if path else parsed.netloc
+
+    # Include query parameters to distinguish pages like ?page=0 vs ?page=2
+    if parsed.query:
+        raw_name = f"{raw_name}-{parsed.query}"
+
     sanitized = re.sub(r"[^a-zA-Z0-9._-]", "-", raw_name)
     sanitized = re.sub(r"-{2,}", "-", sanitized).strip("-")
 

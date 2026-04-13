@@ -7,6 +7,20 @@ from models.search_models import (
     SearchDocument,
 )
 from models.crawl_models import CrawlConfig, DomainCrawlResult
+from models.log_models import (
+    ChunkingStepLog,
+    CrawlConfigLog,
+    EmbeddingStepLog,
+    EnrichmentStepLog,
+    FetchErrorLog,
+    PushStepLog,
+    QueryLog,
+    RunSummaryLog,
+    UrlFetchLog,
+    UrlIndexingLog,
+    UrlStatusLog,
+    generate_url_status_id,
+)
 
 __all__ = [
     "MarkdownResult",
@@ -19,4 +33,12 @@ __all__ = [
     "DocumentEnrichment",
     "CrawlConfig",
     "DomainCrawlResult",
+    "RunSummaryLog",
+    "CrawlConfigLog",
+    "UrlFetchLog",
+    "FetchErrorLog",
+    "UrlIndexingLog",
+    "UrlStatusLog",
+    "QueryLog",
+    "generate_url_status_id",
 ]

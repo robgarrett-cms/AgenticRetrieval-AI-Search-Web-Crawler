@@ -15,10 +15,28 @@ from managers.url_processing_manager import process_single_url
 from managers.domain_crawl_manager import parse_crawl_config, run_crawl
 from models import ProcessingError
 from models.search_models import QueryRequest
-from services.search_setup import ensure_search_resources
+from services.search_setup import ensure_search_resources, get_search_doc_count
+from services.log_config import set_trace_context, clear_trace_context
+from services.cosmos_service import CosmosLogService
+from models.log_models import UrlFetchLog, UrlIndexingLog, FetchErrorLog, QueryLog, EnrichmentStepLog, ChunkingStepLog, EmbeddingStepLog, PushStepLog
 
 app = func.FunctionApp()
 logger = logging.getLogger(__name__)
+
+
+def extract_trace_context(context: func.Context | None) -> tuple[str, str]:
+    """Safely extract ``(invocation_id, trace_parent)`` from a Function context.
+
+    Returns ``("", "")`` when *context* is ``None`` (e.g., in unit tests).
+    """
+    if context is None:
+        return ("", "")
+    invocation_id = getattr(context, "invocation_id", "") or ""
+    trace_parent = ""
+    tc = getattr(context, "trace_context", None)
+    if tc is not None:
+        trace_parent = getattr(tc, "trace_parent", "") or ""
+    return (invocation_id, trace_parent)
 
 # Pre-create search index, knowledge source, and knowledge base at cold start
 # to avoid cross-process race conditions when multiple blob triggers fire simultaneously.
@@ -35,9 +53,10 @@ except Exception as exc:
     queue_name="%URL_QUEUE_NAME%",
     connection="AzureWebJobsStorage",
 )
-def process_single_url_trigger(msg: func.QueueMessage) -> None:
+def process_single_url_trigger(msg: func.QueueMessage, context: func.Context) -> None:
     """Trigger: queue message with a single URL -> fetch, convert, hash check, store as markdown blob."""
     start_time = time.time()
+    invocation_id, trace_parent = extract_trace_context(context)
 
     raw_body = msg.get_body().decode("utf-8")
     try:
@@ -48,15 +67,30 @@ def process_single_url_trigger(msg: func.QueueMessage) -> None:
 
     url_str = payload["url"]
     domain = payload.get("domain", "unknown")
+    run_id = payload.get("run_id", "")
 
-    logger.info("ProcessSingleUrl triggered", extra={"url": url_str, "domain": domain})
+    set_trace_context(run_id)
+    logger.info("ProcessSingleUrl triggered", extra={"url": url_str, "domain": domain, "run_id": run_id})
 
-    result = process_single_url(url_str, domain)
+    result = process_single_url(url_str, domain, run_id=run_id)
 
     processing_time = round(time.time() - start_time, 2)
+    completed_at = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+
     if isinstance(result, ProcessingError):
-        # Let the Functions runtime handle retry via dequeue count.
-        # Raise so the message stays in the queue for retry.
+        if run_id:
+            CosmosLogService.log_url_fetch_completed(run_id, url_str, UrlFetchLog(
+                status="failed",
+                started_at=__import__("datetime").datetime.fromtimestamp(start_time, __import__("datetime").timezone.utc).isoformat(),
+                completed_at=completed_at,
+                content_changed=False,
+                processing_time_s=processing_time,
+                error=FetchErrorLog(type=result.error_type, message=result.error_message),
+                invocation_id=invocation_id,
+                trace_parent=trace_parent,
+            ))
+            CosmosLogService.increment_run_counters(run_id, {"urls_fetch_failed": 1})
+        clear_trace_context()
         logger.error(
             "ProcessSingleUrl failed",
             extra={"url": url_str, "error_type": result.error_type, "error_message": result.error_message, "processing_time_seconds": processing_time},
@@ -64,12 +98,39 @@ def process_single_url_trigger(msg: func.QueueMessage) -> None:
         raise RuntimeError(f"URL processing failed: {result.error_message}")
 
     if getattr(result, "skipped", False):
+        if run_id:
+            CosmosLogService.log_url_fetch_completed(run_id, url_str, UrlFetchLog(
+                status="skipped",
+                started_at=__import__("datetime").datetime.fromtimestamp(start_time, __import__("datetime").timezone.utc).isoformat(),
+                completed_at=completed_at,
+                content_changed=False,
+                processing_time_s=processing_time,
+                invocation_id=invocation_id,
+                trace_parent=trace_parent,
+            ))
+            CosmosLogService.increment_run_counters(run_id, {"urls_fetch_skipped": 1})
+        clear_trace_context()
         logger.info(
             "ProcessSingleUrl skipped -- content unchanged",
             extra={"url": url_str, "processing_time_seconds": processing_time},
         )
         return
 
+    if run_id:
+        CosmosLogService.log_url_fetch_completed(run_id, url_str, UrlFetchLog(
+            status="success",
+            started_at=__import__("datetime").datetime.fromtimestamp(start_time, __import__("datetime").timezone.utc).isoformat(),
+            completed_at=completed_at,
+            content_length=getattr(result, "content_length", 0),
+            markdown_length=getattr(result, "content_length", 0),
+            title=getattr(result, "title", None),
+            content_changed=True,
+            processing_time_s=processing_time,
+            invocation_id=invocation_id,
+            trace_parent=trace_parent,
+        ))
+        CosmosLogService.increment_run_counters(run_id, {"urls_fetch_success": 1})
+    clear_trace_context()
     logger.info(
         "ProcessSingleUrl complete",
         extra={"url": url_str, "output_blob_name": result.output_blob_name, "processing_time_seconds": processing_time},
@@ -83,26 +144,87 @@ def process_single_url_trigger(msg: func.QueueMessage) -> None:
     connection="AzureWebJobsStorage",
     source="EventGrid",
 )
-def markdown_to_search_index(myblob: func.InputStream) -> None:
+def markdown_to_search_index(myblob: func.InputStream, context: func.Context) -> None:
     """Trigger: .md file in output container → delegate to search indexing manager."""
+    index_start = time.time()
+    invocation_id, trace_parent = extract_trace_context(context)
+
     blob_name = myblob.name or ""
     source_file_name = blob_name.split("/")[-1] if "/" in blob_name else blob_name
 
-    logger.info("MarkdownToSearchIndex triggered", extra={"source_file_name": source_file_name})
+    # Read run_id from blob metadata (FR-006)
+    from services.blob_service import read_blob_metadata
+    metadata = read_blob_metadata(source_file_name)
+    run_id = metadata.get("run_id", "")
+    source_url = metadata.get("source_url", "")
+
+    set_trace_context(run_id)
+    logger.info("MarkdownToSearchIndex triggered", extra={"source_file_name": source_file_name, "run_id": run_id})
 
     if not source_file_name.lower().endswith(".md"):
         logger.warning("Skipping non-.md file", extra={"source_file_name": source_file_name})
+        clear_trace_context()
         return
 
     content = myblob.read().decode("utf-8", errors="replace")
-    process_markdown_to_index(content, source_file_name)
+    indexing_result = process_markdown_to_index(content, source_file_name, run_id=run_id)
+
+    # Log indexing outcome (FR-007) with per-step details
+    index_time = round(time.time() - index_start, 2)
+    completed_at_str = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()
+    started_at_str = __import__("datetime").datetime.fromtimestamp(index_start, __import__("datetime").timezone.utc).isoformat()
+
+    if run_id and indexing_result:
+        step_logs = indexing_result.step_logs
+        CosmosLogService.log_url_indexed(run_id, source_url or source_file_name, UrlIndexingLog(
+            status="success" if indexing_result.failed_count == 0 else "partial",
+            started_at=started_at_str,
+            completed_at=completed_at_str,
+            chunk_count=indexing_result.total_chunks,
+            total_tokens=step_logs.get("chunking", {}).get("total_tokens", 0),
+            indexed_count=indexing_result.indexed_count,
+            failed_count=indexing_result.failed_count,
+            keyword_count=step_logs.get("enrichment", {}).get("keyword_count", 0),
+            proposition_count=step_logs.get("enrichment", {}).get("proposition_count", 0),
+            processing_time_s=index_time,
+            invocation_id=invocation_id,
+            trace_parent=trace_parent,
+            enrichment=EnrichmentStepLog(**step_logs["enrichment"]) if "enrichment" in step_logs else None,
+            chunking=ChunkingStepLog(**step_logs["chunking"]) if "chunking" in step_logs else None,
+            embedding=EmbeddingStepLog(**step_logs["embedding"]) if "embedding" in step_logs else None,
+            push=PushStepLog(**step_logs["push"]) if "push" in step_logs else None,
+        ))
+        # Atomic counter increments + search metrics on run_summary
+        CosmosLogService.increment_run_counters(
+            run_id,
+            increments={
+                "urls_indexed": 1,
+                "total_chunks": indexing_result.total_chunks,
+                "total_index_docs": indexing_result.indexed_count,
+                "total_index_failed_docs": indexing_result.failed_count,
+            },
+            sets={"search_doc_count": get_search_doc_count()},
+        )
+    elif run_id and indexing_result is None:
+        CosmosLogService.log_url_indexed(run_id, source_url or source_file_name, UrlIndexingLog(
+            status="failed",
+            started_at=started_at_str,
+            completed_at=completed_at_str,
+            processing_time_s=index_time,
+            error="Indexing returned None (empty content)",
+            invocation_id=invocation_id,
+            trace_parent=trace_parent,
+        ))
+        CosmosLogService.increment_run_counters(run_id, {"urls_index_failed": 1})
+    clear_trace_context()
 
 
 @app.function_name("SearchQuery")
 @app.route(route="search", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def search_query(req: func.HttpRequest) -> func.HttpResponse:
+def search_query(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
     """HTTP POST /api/search — accept a question, return a grounded answer via Agentic Retrieval."""
     start_time = time.time()
+    invocation_id, trace_parent = extract_trace_context(context)
 
     # Parse and validate request body using Pydantic model
     try:
@@ -125,11 +247,25 @@ def search_query(req: func.HttpRequest) -> func.HttpResponse:
 
     logger.info("SearchQuery received", extra={"question_length": len(query_request.question)})
 
+    # Skip Cosmos logging for warmup/health-check requests
+    _is_warmup = query_request.question.strip().lower() in ("warmup", "ping", "health", "test", "healthcheck")
+
     # Query the knowledge base
     try:
         result = query_knowledge_base(query_request.question)
     except Exception as exc:
         response_time = round(time.time() - start_time, 2)
+        if not _is_warmup:
+            CosmosLogService.log_query(QueryLog(
+                id=str(__import__("uuid").uuid4()),
+                invocation_id=invocation_id,
+                trace_parent=trace_parent,
+                question=query_request.question,
+                answer="",
+                response_time_s=response_time,
+                status="failed",
+                error=str(exc),
+            ))
         logger.error(
             "SearchQuery failed: %s",
             exc,
@@ -143,6 +279,18 @@ def search_query(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     response_time = round(time.time() - start_time, 2)
+    if not _is_warmup:
+        CosmosLogService.log_query(QueryLog(
+            id=str(__import__("uuid").uuid4()),
+            invocation_id=invocation_id,
+            trace_parent=trace_parent,
+            question=query_request.question,
+            answer=result.get("answer", ""),
+            references=result.get("references", []),
+            activity=result.get("activity", []),
+            response_time_s=response_time,
+            status="success",
+        ))
     logger.info(
         "SearchQuery complete",
         extra={"question_length": len(query_request.question), "has_answer": bool(result.get("answer")), "response_time_seconds": response_time},
@@ -157,8 +305,9 @@ def search_query(req: func.HttpRequest) -> func.HttpResponse:
 
 @app.function_name("DomainCrawl")
 @app.route(route="crawl", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
-def domain_crawl(req: func.HttpRequest) -> func.HttpResponse:
+def domain_crawl(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
     """HTTP POST /api/crawl — trigger a domain-depth crawl on demand."""
+    invocation_id, trace_parent = extract_trace_context(context)
     logger.info("DomainCrawl triggered")
 
     try:
@@ -184,7 +333,7 @@ def domain_crawl(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     try:
-        result = run_crawl(configs)
+        result = run_crawl(configs, invocation_id=invocation_id, trace_parent=trace_parent)
     except Exception as exc:
         logger.error("DomainCrawl failed", extra={"error": str(exc)}, exc_info=True)
         return func.HttpResponse(

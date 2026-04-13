@@ -1,4 +1,4 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class QueryRequest(BaseModel):
@@ -61,3 +61,4 @@ class IndexingResult(BaseModel):
     indexed_count: int
     failed_count: int
     processing_time_seconds: float
+    step_logs: dict = Field(default_factory=dict)
