@@ -20,7 +20,7 @@ from services.web_crawler import ContentTooLargeError, NonHtmlContentError, fetc
 logger = logging.getLogger(__name__)
 
 
-def process_single_url(url_str: str, domain: str) -> MarkdownResult | ProcessingError:
+def process_single_url(url_str: str, domain: str, run_id: str = "") -> MarkdownResult | ProcessingError:
     """Fetch a URL, convert to markdown, check content hash, and store.
 
     Applies the delete-first strategy: if the URL was previously processed
@@ -64,7 +64,7 @@ def process_single_url(url_str: str, domain: str) -> MarkdownResult | Processing
             index_deleted, _ = purge_url_data(url_str, blob_name)
 
         # Store new blob (triggers MarkdownToSearchIndex via Event Grid)
-        write_markdown_blob(blob_name, markdown_content, source_url=url_str, content_hash=new_hash)
+        write_markdown_blob(blob_name, markdown_content, source_url=url_str, content_hash=new_hash, run_id=run_id)
 
         processing_time = round(time.time() - start_time, 2)
         result = MarkdownResult(
@@ -89,22 +89,22 @@ def process_single_url(url_str: str, domain: str) -> MarkdownResult | Processing
 
     except httpx.TimeoutException:
         error = ProcessingError(source_url=url_str, error_type="timeout", error_message=f"Request timed out for {url_str}")
-        logger.warning("URL processing failed", extra={"url": url_str, "error_type": error.error_type, "error_message": error.error_message})
+        logger.error("URL processing failed", extra={"url": url_str, "error_type": error.error_type, "error_message": error.error_message})
         return error
 
     except httpx.HTTPStatusError as exc:
         error = ProcessingError(source_url=url_str, error_type="fetch_error", error_message=str(exc), http_status_code=exc.response.status_code)
-        logger.warning("URL processing failed", extra={"url": url_str, "error_type": error.error_type, "error_message": error.error_message})
+        logger.error("URL processing failed", extra={"url": url_str, "error_type": error.error_type, "error_message": error.error_message})
         return error
 
     except ContentTooLargeError as exc:
         error = ProcessingError(source_url=url_str, error_type="content_too_large", error_message=str(exc))
-        logger.warning("URL processing failed", extra={"url": url_str, "error_type": error.error_type, "error_message": error.error_message})
+        logger.error("URL processing failed", extra={"url": url_str, "error_type": error.error_type, "error_message": error.error_message})
         return error
 
     except NonHtmlContentError as exc:
         error = ProcessingError(source_url=url_str, error_type="non_html_content", error_message=str(exc))
-        logger.warning("URL processing skipped -- non-HTML content", extra={"url": url_str, "content_type": exc.content_type})
+        logger.error("URL processing skipped -- non-HTML content", extra={"url": url_str, "content_type": exc.content_type})
         return error
 
     except (OSError, ValueError) as exc:

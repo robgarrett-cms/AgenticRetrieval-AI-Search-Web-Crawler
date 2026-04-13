@@ -11,9 +11,25 @@ tracebacks, and visible structured context across all modules.
 """
 
 import logging
+import threading
 
 from rich.console import Console
 from rich.logging import RichHandler
+
+# ---------------------------------------------------------------------------
+# Thread-local trace context — stores run_id for auto-injection into logs.
+# ---------------------------------------------------------------------------
+_trace_context = threading.local()
+
+
+def set_trace_context(run_id: str) -> None:
+    """Set the ``run_id`` for the current thread/invocation."""
+    _trace_context.run_id = run_id
+
+
+def clear_trace_context() -> None:
+    """Remove the ``run_id`` from the current thread."""
+    _trace_context.run_id = None
 
 # ---------------------------------------------------------------------------
 # Standard LogRecord attributes (Python 3.11+).  Any attribute on a
@@ -70,6 +86,11 @@ class StructuredExtraFilter(logging.Filter):
         # Guard: only inject once per record.
         if getattr(record, "_extra_injected", False):
             return True
+
+        # Auto-inject run_id from thread-local trace context (FR-021).
+        ctx_run_id = getattr(_trace_context, "run_id", None)
+        if ctx_run_id and not hasattr(record, "run_id"):
+            record.run_id = ctx_run_id
 
         # Resolve %-formatting first (e.g. "failed: %s" % exc).
         if record.args:

@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from datetime import datetime, timezone
 
 from azure.core.exceptions import AzureError, ResourceNotFoundError
@@ -17,6 +18,8 @@ from services.link_discovery_service import discover_links
 from services.markdown_converter import url_to_blob_name
 from services.queue_service import enqueue_url_messages
 from services.web_crawler import ContentTooLargeError, NonHtmlContentError, fetch_url
+from services.cosmos_service import CosmosLogService
+from models.log_models import CrawlConfigLog, RunSummaryLog
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +59,7 @@ def parse_crawl_config(req_body: dict | None, env: dict[str, str] | None = None)
     return configs
 
 
-def crawl_domain(config: CrawlConfig) -> DomainCrawlResult:
+def crawl_domain(config: CrawlConfig, run_id: str = "", invocation_id: str = "", trace_parent: str = "") -> DomainCrawlResult:
     """BFS link discovery for a single seed domain.
 
     Discovers same-domain links via BFS (fetching HTML for link extraction
@@ -144,8 +147,27 @@ def crawl_domain(config: CrawlConfig) -> DomainCrawlResult:
 
     result.pages_discovered = len(fetched_urls)
 
+    # --- Pipeline logging: log_run_started (FR-002) ---
+    if run_id:
+        CosmosLogService.log_run_started(RunSummaryLog(
+            id=run_id,
+            run_id=run_id,
+            invocation_id=invocation_id,
+            trace_parent=trace_parent,
+            started_at=datetime.now(timezone.utc).isoformat(),
+            status="started",
+            seed_url=config.seed_url,
+            domain=config.domain,
+            config=CrawlConfigLog(
+                max_depth=config.max_depth,
+                max_urls=config.max_urls,
+                discovery_timeout=int(discovery_timeout),
+            ),
+            discovered_urls=list(fetched_urls),
+        ))
+
     # Enqueue only fetched URLs (respects max_urls cap)
-    messages = [UrlQueueMessage(url=u, domain=config.domain) for u in fetched_urls]
+    messages = [UrlQueueMessage(url=u, domain=config.domain, run_id=run_id) for u in fetched_urls]
     try:
         result.urls_enqueued = enqueue_url_messages(messages)
     except AzureError as exc:
@@ -163,6 +185,7 @@ def crawl_domain(config: CrawlConfig) -> DomainCrawlResult:
         "Domain crawl completed",
         extra={
             "domain": config.domain,
+            "run_id": run_id,
             "pages_discovered": result.pages_discovered,
             "urls_enqueued": result.urls_enqueued,
             "pages_skipped_error": result.pages_skipped_error,
@@ -174,6 +197,24 @@ def crawl_domain(config: CrawlConfig) -> DomainCrawlResult:
             "crawl_was_capped": crawl_was_capped,
         },
     )
+
+    # --- Pipeline logging: log_run_completed (FR-003) ---
+    if run_id:
+        CosmosLogService.log_run_completed(run_id, {
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "status": "completed",
+            "urls_discovered": result.pages_discovered,
+            "urls_enqueued": result.urls_enqueued,
+            "urls_skipped_non_html": result.urls_skipped_non_html,
+            "urls_filtered_depth": result.urls_filtered_depth,
+            "urls_skipped_out_of_scope": result.urls_skipped_out_of_scope,
+            "pages_deleted_stale": result.pages_deleted_stale,
+            "index_documents_deleted": result.index_documents_deleted,
+            "discovery_timed_out": result.discovery_timed_out,
+            "crawl_was_capped": crawl_was_capped,
+            "discovered_urls": list(fetched_urls),
+        })
+
     return result
 
 
@@ -256,13 +297,16 @@ def cleanup_stale_blobs(
     return deleted, total_index_deleted
 
 
-def run_crawl(configs: list[CrawlConfig]) -> dict:
+def run_crawl(configs: list[CrawlConfig], invocation_id: str = "", trace_parent: str = "") -> dict:
     """Execute crawl for all configured domains and return aggregated results."""
     started_at = datetime.now(timezone.utc)
     results: list[dict] = []
+    run_ids: list[str] = []
 
     for config in configs:
-        domain_result = crawl_domain(config)
+        run_id = str(uuid.uuid4())
+        run_ids.append(run_id)
+        domain_result = crawl_domain(config, run_id=run_id, invocation_id=invocation_id, trace_parent=trace_parent)
         results.append(domain_result.model_dump())
 
     completed_at = datetime.now(timezone.utc)
@@ -271,5 +315,6 @@ def run_crawl(configs: list[CrawlConfig]) -> dict:
         "status": "completed",
         "started_at": started_at.isoformat(),
         "completed_at": completed_at.isoformat(),
+        "run_ids": run_ids,
         "results": results,
     }

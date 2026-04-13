@@ -95,6 +95,12 @@ Write-Host "  Search Service  : $searchServiceName"
 Write-Host "  Index           : $indexName"
 Write-Host "  Knowledge Source: $knowledgeSourceName"
 Write-Host "  Knowledge Base  : $knowledgeBaseName"
+
+# Cosmos DB account (optional — may not exist)
+$cosmosAccount = az cosmosdb list --resource-group $ResourceGroup --query '[0].name' --output tsv 2>$null
+if ($cosmosAccount) {
+    Write-Host "  Cosmos Account  : $cosmosAccount"
+}
 Write-Host ''
 
 if (-not $SkipConfirm) {
@@ -119,7 +125,7 @@ if (-not $storageKey) {
 # Step 1: Clear blobs in markdown-output container
 # ---------------------------------------------------------------------------
 Write-Host ''
-Write-Host "[1/5] Clearing blobs in container '$outputContainer'..." -ForegroundColor Yellow
+Write-Host "[1/7] Clearing blobs in container '$outputContainer'..." -ForegroundColor Yellow
 
 # Use Python SDK directly to avoid cmd.exe shell-out issues with special chars in account keys
 $blobCountRaw = py -c "
@@ -162,31 +168,30 @@ print('done')
 # Step 2: Clear queue messages (use connection string from AzureWebJobsStorage)
 # ---------------------------------------------------------------------------
 Write-Host ''
-Write-Host "[2/5] Clearing queue '$queueName'..." -ForegroundColor Yellow
+Write-Host "[2/7] Clearing all queues..." -ForegroundColor Yellow
 
-az storage message clear --queue-name $queueName --account-name $storageAccount --account-key "`"$storageKey`"" --output none 2>$null
-
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "       + Queue '$queueName' cleared" -ForegroundColor Green
+# List all queues in the storage account and clear each one
+$allQueues = az storage queue list --account-name $storageAccount --account-key "`"$storageKey`"" --query "[].name" -o tsv 2>$null
+if ($allQueues) {
+    foreach ($q in $allQueues -split "`n") {
+        $q = $q.Trim()
+        if (-not $q) { continue }
+        az storage message clear --queue-name $q --account-name $storageAccount --account-key "`"$storageKey`"" --output none 2>$null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "       + '$q' cleared" -ForegroundColor Green
+        } else {
+            Write-Host "       '$q' -- already empty" -ForegroundColor Gray
+        }
+    }
 } else {
-    Write-Host '       Queue not found or already empty' -ForegroundColor Gray
-}
-
-# Also clear poison queue
-$poisonQueue = "${queueName}-poison"
-az storage message clear --queue-name $poisonQueue --account-name $storageAccount --account-key "`"$storageKey`"" --output none 2>$null
-
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "       + Poison queue '$poisonQueue' cleared" -ForegroundColor Green
-} else {
-    Write-Host '       Poison queue not found or already empty' -ForegroundColor Gray
+    Write-Host '       No queues found' -ForegroundColor Gray
 }
 
 # ---------------------------------------------------------------------------
 # Step 3: Delete knowledge base
 # ---------------------------------------------------------------------------
 Write-Host ''
-Write-Host "[3/5] Deleting knowledge base '$knowledgeBaseName'..." -ForegroundColor Yellow
+Write-Host "[3/7] Deleting knowledge base '$knowledgeBaseName'..." -ForegroundColor Yellow
 
 $kbUrl = "${searchEndpoint}/knowledgebases/${knowledgeBaseName}?api-version=2025-11-01-preview"
 az rest --method DELETE --url $kbUrl --resource 'https://search.azure.com' --output none 2>$null
@@ -201,7 +206,7 @@ if ($LASTEXITCODE -eq 0) {
 # Step 4: Delete knowledge source
 # ---------------------------------------------------------------------------
 Write-Host ''
-Write-Host "[4/5] Deleting knowledge source '$knowledgeSourceName'..." -ForegroundColor Yellow
+Write-Host "[4/7] Deleting knowledge source '$knowledgeSourceName'..." -ForegroundColor Yellow
 
 $ksUrl = "${searchEndpoint}/knowledgesources/${knowledgeSourceName}?api-version=2025-11-01-preview"
 az rest --method DELETE --url $ksUrl --resource 'https://search.azure.com' --output none 2>$null
@@ -216,7 +221,7 @@ if ($LASTEXITCODE -eq 0) {
 # Step 5: Delete search index
 # ---------------------------------------------------------------------------
 Write-Host ''
-Write-Host "[5/5] Deleting search index '$indexName'..." -ForegroundColor Yellow
+Write-Host "[5/7] Deleting search index '$indexName'..." -ForegroundColor Yellow
 
 $idxUrl = "${searchEndpoint}/indexes/${indexName}?api-version=2025-11-01-preview"
 az rest --method DELETE --url $idxUrl --resource 'https://search.azure.com' --output none 2>$null
@@ -225,6 +230,86 @@ if ($LASTEXITCODE -eq 0) {
     Write-Host '       + Search index deleted' -ForegroundColor Green
 } else {
     Write-Host '       Search index not found or already deleted' -ForegroundColor Gray
+}
+
+# ---------------------------------------------------------------------------
+# Step 6: Clear pipeline-logs blob container
+# ---------------------------------------------------------------------------
+Write-Host ''
+Write-Host "[6/7] Clearing pipeline-logs blob container..." -ForegroundColor Yellow
+
+$pipelineLogContainer = 'pipeline-logs'
+$plBlobCountRaw = py -c "
+from azure.storage.blob import BlobServiceClient
+bsc = BlobServiceClient.from_connection_string('$connStr')
+cc = bsc.get_container_client('$pipelineLogContainer')
+try:
+    blobs = list(cc.list_blobs())
+    print(len(blobs))
+except:
+    print(0)
+" 2>$null
+
+$plBlobCount = 0
+if ($plBlobCountRaw) {
+    $rawStr = ($plBlobCountRaw | Out-String).Trim()
+    $lines = $rawStr -split "`n"
+    foreach ($line in $lines) {
+        $trimmed = $line.Trim()
+        if ($trimmed -match '^\d+$') {
+            $plBlobCount = [int]$trimmed
+            break
+        }
+    }
+}
+
+if ($plBlobCount -gt 0) {
+    Write-Host "       Found $plBlobCount blobs. Deleting..." -ForegroundColor Gray
+    py -c "
+from azure.storage.blob import BlobServiceClient
+bsc = BlobServiceClient.from_connection_string('$connStr')
+cc = bsc.get_container_client('$pipelineLogContainer')
+for blob in cc.list_blobs():
+    cc.delete_blob(blob.name)
+print('done')
+" 2>$null
+    Write-Host "       + $plBlobCount pipeline-log blobs deleted" -ForegroundColor Green
+} else {
+    Write-Host '       No pipeline-log blobs found -- skipping' -ForegroundColor Gray
+}
+
+# ---------------------------------------------------------------------------
+# Step 7: Clear Cosmos DB log containers
+# ---------------------------------------------------------------------------
+Write-Host ''
+Write-Host "[7/7] Clearing Cosmos DB log containers..." -ForegroundColor Yellow
+
+if ($cosmosAccount) {
+    py -c "
+from azure.cosmos import CosmosClient
+from azure.identity import DefaultAzureCredential
+import sys
+
+endpoint = 'https://${cosmosAccount}.documents.azure.com:443/'
+try:
+    client = CosmosClient(endpoint, credential=DefaultAzureCredential())
+    db = client.get_database_client('pipeline-logs')
+    total = 0
+    for container_name in ['ingestion-logs', 'query-logs']:
+        ct = db.get_container_client(container_name)
+        items = list(ct.query_items('SELECT c.id, c.run_id FROM c', enable_cross_partition_query=True))
+        for item in items:
+            pk = item.get('run_id', item.get('id', ''))
+            ct.delete_item(item=item['id'], partition_key=pk)
+            total += 1
+        print(f'  {container_name}: {len(items)} docs deleted')
+    print(f'  Total: {total} docs deleted')
+except Exception as e:
+    print(f'  Error: {e}', file=sys.stderr)
+" 2>$null
+    Write-Host '       + Cosmos DB log containers cleared' -ForegroundColor Green
+} else {
+    Write-Host '       No Cosmos DB account found -- skipping' -ForegroundColor Gray
 }
 
 # ---------------------------------------------------------------------------

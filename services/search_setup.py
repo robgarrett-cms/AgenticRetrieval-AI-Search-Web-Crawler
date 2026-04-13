@@ -63,6 +63,20 @@ def _get_index_client() -> SearchIndexClient:
     return _index_client
 
 
+def get_search_doc_count() -> int:
+    """Return the current document count from the search index.
+
+    Uses the cached ``SearchIndexClient`` and ``get_index_statistics()``.
+    Returns 0 on any error (index not yet created, auth issue, etc.).
+    """
+    try:
+        index_name = os.environ.get("SEARCH_INDEX_NAME", "web-content-index")
+        stats = _get_index_client().get_index_statistics(index_name)
+        return stats.get("document_count", 0)
+    except Exception:
+        return 0
+
+
 def _index_exists(client: SearchIndexClient, index_name: str) -> bool:
     try:
         client.get_index(index_name)

@@ -18,6 +18,9 @@ param searchServiceName string
 @description('Azure OpenAI account name')
 param openAiAccountName string
 
+@description('Cosmos DB account name (empty = skip Cosmos RBAC)')
+param cosmosAccountName string = ''
+
 // Built-in role definition IDs
 var storageBlobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var storageQueueDataContributor = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
@@ -113,5 +116,24 @@ resource searchBlobReader 'Microsoft.Authorization/roleAssignments@2022-04-01' =
     principalId: searchPrincipalId
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataReader)
     principalType: 'ServicePrincipal'
+  }
+}
+
+// ---------------------------------------------------------------------------
+// #8 — FuncApp → Cosmos DB Built-in Data Contributor (native RBAC)
+// Uses sqlRoleAssignment (data plane), not Azure RBAC (control plane)
+// ---------------------------------------------------------------------------
+resource cosmosAccount 'Microsoft.DocumentDB/databaseAccounts@2024-05-15' existing = if (!empty(cosmosAccountName)) {
+  name: cosmosAccountName
+}
+
+// Built-in Data Contributor role: 00000000-0000-0000-0000-000000000002
+resource funcCosmosDataContributor 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-05-15' = if (!empty(cosmosAccountName)) {
+  parent: cosmosAccount
+  name: guid(functionAppPrincipalId, '00000000-0000-0000-0000-000000000002', cosmosAccount.id)
+  properties: {
+    principalId: functionAppPrincipalId
+    roleDefinitionId: '${cosmosAccount.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002'
+    scope: cosmosAccount.id
   }
 }

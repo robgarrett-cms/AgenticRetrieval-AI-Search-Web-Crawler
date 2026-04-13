@@ -55,3 +55,4 @@ class UrlQueueMessage(BaseModel):
 
     url: str
     domain: str
+    run_id: str = ""

@@ -74,10 +74,19 @@ var searchServiceName = 'srch-${projectName}-${suffix}'
 var openAiAccountName = 'oai-${projectName}-${suffix}'
 var appInsightsName = 'appi-${projectName}-${suffix}'
 var logAnalyticsName = 'log-${projectName}-${suffix}'
+var cosmosDbAccountName = 'cosmos-${projectName}-${suffix}'
 
 // ---------------------------------------------------------------------------
 // Module deployments — implicit dependencies via output→input wiring
 // ---------------------------------------------------------------------------
+
+module cosmosDb 'modules/cosmosdb.bicep' = {
+  name: 'cosmosdb'
+  params: {
+    location: location
+    cosmosDbAccountName: cosmosDbAccountName
+  }
+}
 
 module storage 'modules/storage.bicep' = {
   name: 'storage'
@@ -147,6 +156,8 @@ module functionApp 'modules/functionapp.bicep' = {
     crawlDelaySeconds: crawlDelaySeconds
     crawlMaxUrls: crawlMaxUrls
     crawlDiscoveryTimeoutSeconds: 300
+    cosmosEndpoint: cosmosDb.outputs.cosmosEndpoint
+    cosmosDatabaseName: cosmosDb.outputs.cosmosDatabaseName
   }
 }
 
@@ -158,6 +169,7 @@ module rbac 'modules/rbac.bicep' = {
     storageAccountName: storageAccountName
     searchServiceName: searchServiceName
     openAiAccountName: openAiAccountName
+    cosmosAccountName: cosmosDb.outputs.cosmosAccountName
   }
 }
 

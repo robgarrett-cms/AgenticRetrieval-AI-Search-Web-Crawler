@@ -1,6 +1,6 @@
 ﻿# AgenticRetrieval-AI-Search-Web-Crawler Development Guidelines
 
-Auto-generated from all feature plans. Last updated: 2026-04-11
+Auto-generated from all feature plans. Last updated: 2026-04-12
 
 ## Active Technologies
 - Python 3.11 + `azure-search-documents` (>=11.6.0b13 for agentic retrieval), `openai`, `tiktoken` (for token-aware chunking), plus existing deps from Feature 001 (002-search-agentic-retrieval)
@@ -27,6 +27,8 @@ Auto-generated from all feature plans. Last updated: 2026-04-11
 - Azure Blob Storage (markdown-output), Azure Storage Queue (url-processing), Azure AI Search (index) (012-crawl-queue-fanout)
 - Python 3.11+ + `openai` (GPT enrichment), `azure-search-documents` (index schema), `tenacity` (retry), `tiktoken` (token truncation) (013-enrichment-quality-upgrade)
 - Azure AI Search (index with 6 new entity fields), Azure Blob Storage (unchanged) (013-enrichment-quality-upgrade)
+- Python 3.11+ + `azure-cosmos>=4.7.0` (new), `azure-functions`, `azure-storage-blob`, `azure-identity`, `pydantic`, `tenacity` (014-cosmos-pipeline-logging)
+- Azure Cosmos DB NoSQL (serverless) — `pipeline-logs` database with `ingestion-logs` and `query-logs` containers; Azure Blob Storage `pipeline-logs` container (Tier 2 fallback) (014-cosmos-pipeline-logging)
 
 - Python 3.11 + `azure-functions`, `azure-storage-blob`, `azure-identity`, `pydantic`, `httpx`, `markdownify`, `beautifulsoup4` (001-url-markdown-parser)
 
@@ -46,9 +48,9 @@ cd src; pytest; ruff check .
 Python 3.11: Follow standard conventions
 
 ## Recent Changes
+- 014-cosmos-pipeline-logging: Added Python 3.11+ + `azure-cosmos>=4.7.0` (new), `azure-functions`, `azure-storage-blob`, `azure-identity`, `pydantic`, `tenacity`
 - 013-enrichment-quality-upgrade: Added Python 3.11+ + `openai` (GPT enrichment), `azure-search-documents` (index schema), `tenacity` (retry), `tiktoken` (token truncation)
 - 012-crawl-queue-fanout: Added Python 3.11+ + `azure-storage-queue` (QueueClient for enqueue), `azure-search-documents` (SearchClient for delete), `azure-identity` (DefaultAzureCredential), `tenacity` (retry), `httpx` (URL fetching)
-- 011-orphan-chunk-cleanup: Added Python 3.11+ + `azure-search-documents` (SearchClient for filter-based query and delete), `azure-identity` (DefaultAzureCredential), `tenacity` (retry)
 
 
 <!-- MANUAL ADDITIONS START -->
