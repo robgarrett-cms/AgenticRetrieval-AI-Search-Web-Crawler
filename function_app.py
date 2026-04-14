@@ -7,6 +7,8 @@ from services.log_config import configure_logging
 
 configure_logging()
 
+import os
+
 import azure.functions as func
 
 from managers.search_indexing_manager import process_markdown_to_index
@@ -332,6 +334,21 @@ def domain_crawl(req: func.HttpRequest, context: func.Context) -> func.HttpRespo
             mimetype="application/json",
         )
 
+    # Concurrency guard — check for in-progress crawl runs (FR-007)
+    is_active, active_run = CosmosLogService.has_active_crawl_run()
+    if is_active:
+        active_run_id = active_run.get("run_id", "unknown") if active_run else "unknown"
+        active_domain = active_run.get("domain", "unknown") if active_run else "unknown"
+        logger.warning(
+            "DomainCrawl skipped — crawl already in progress",
+            extra={"active_run_id": active_run_id, "active_domain": active_domain},
+        )
+        return func.HttpResponse(
+            json.dumps({"error": "Crawl already in progress", "active_run_id": active_run_id, "active_domain": active_domain}),
+            status_code=409,
+            mimetype="application/json",
+        )
+
     try:
         result = run_crawl(configs, invocation_id=invocation_id, trace_parent=trace_parent)
     except Exception as exc:
@@ -347,3 +364,58 @@ def domain_crawl(req: func.HttpRequest, context: func.Context) -> func.HttpRespo
         status_code=200,
         mimetype="application/json",
     )
+
+
+@app.function_name("ScheduledIngestion")
+@app.timer_trigger(arg_name="mytimer", schedule="%INGESTION_SCHEDULE%")
+def scheduled_ingestion(mytimer: func.TimerRequest, context: func.Context) -> None:
+    """Timer trigger — automatically re-crawl configured domains on schedule."""
+    invocation_id, trace_parent = extract_trace_context(context)
+
+    if mytimer.past_due:
+        logger.warning("ScheduledIngestion is past due")
+
+    schedule_expr = os.environ.get("INGESTION_SCHEDULE", "")
+    logger.info(
+        "ScheduledIngestion triggered",
+        extra={"schedule_expression": schedule_expr, "past_due": mytimer.past_due},
+    )
+
+    # Concurrency guard — check for in-progress crawl runs (FR-007)
+    is_active, active_run = CosmosLogService.has_active_crawl_run()
+    if is_active:
+        active_run_id = active_run.get("run_id", "unknown") if active_run else "unknown"
+        active_domain = active_run.get("domain", "unknown") if active_run else "unknown"
+        logger.warning(
+            "ScheduledIngestion skipped — crawl already in progress",
+            extra={"active_run_id": active_run_id, "active_domain": active_domain},
+        )
+        return
+
+    configs = parse_crawl_config(None)
+    if not configs:
+        logger.warning("ScheduledIngestion — no domains configured, skipping")
+        return
+
+    try:
+        result = run_crawl(
+            configs,
+            invocation_id=invocation_id,
+            trace_parent=trace_parent,
+            trigger_type="scheduled",
+            schedule_expression=schedule_expr,
+        )
+        logger.info(
+            "ScheduledIngestion complete",
+            extra={
+                "run_ids": result.get("run_ids", []),
+                "domain_count": len(configs),
+                "schedule_expression": schedule_expr,
+            },
+        )
+    except Exception as exc:
+        logger.error(
+            "ScheduledIngestion failed",
+            extra={"error": str(exc), "schedule_expression": schedule_expr},
+            exc_info=True,
+        )

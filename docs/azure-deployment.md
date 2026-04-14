@@ -13,17 +13,27 @@ keywords:
 
 ## Table of Contents
 
-* [Prerequisites](#prerequisites)
-* [Quick Start](#quick-start)
-* [What Gets Deployed](#what-gets-deployed)
-* [Deploy Script Parameters](#deploy-script-parameters)
-* [Deployment Steps (What the Script Does)](#deployment-steps-what-the-script-does)
-* [Dry Run (What-If)](#dry-run-what-if)
-* [Redeployment](#redeployment)
-* [Testing After Deployment](#testing-after-deployment)
-* [Troubleshooting](#troubleshooting)
-* [Teardown Details](#teardown-details)
-* [Infrastructure Files](#infrastructure-files)
+- [Table of Contents](#table-of-contents)
+- [Prerequisites](#prerequisites)
+- [Quick Start](#quick-start)
+  - [Deploy](#deploy)
+  - [Teardown](#teardown)
+- [What Gets Deployed](#what-gets-deployed)
+- [Deploy Script Parameters](#deploy-script-parameters)
+- [Deployment Steps (What the Script Does)](#deployment-steps-what-the-script-does)
+- [Dry Run (What-If)](#dry-run-what-if)
+- [Redeployment](#redeployment)
+- [Testing After Deployment](#testing-after-deployment)
+  - [Trigger a Domain Crawl](#trigger-a-domain-crawl)
+  - [Query the Search Index](#query-the-search-index)
+- [Troubleshooting](#troubleshooting)
+  - [Model not available in region](#model-not-available-in-region)
+  - [Search service out of capacity](#search-service-out-of-capacity)
+  - [Code deployment fails](#code-deployment-fails)
+  - [Event Grid subscription fails](#event-grid-subscription-fails)
+- [Teardown Details](#teardown-details)
+- [Clear Data](#clear-data)
+- [Infrastructure Files](#infrastructure-files)
 
 ## Prerequisites
 
@@ -67,7 +77,7 @@ The deploy script provisions 6 Azure resource modules via Bicep:
 | appinsights | Application Insights + Log Analytics | Telemetry and structured logging |
 | search | Azure AI Search (Standard) | Search index, knowledge source, knowledge base for Agentic Retrieval |
 | openai | Azure OpenAI / AI Services | Embedding model (`text-embedding-3-large`) + GPT model (`gpt-4.1`) |
-| functionapp | Function App (Flex Consumption) | 4 Azure Functions: DomainCrawl, ProcessSingleUrl, MarkdownToSearchIndex, SearchQuery |
+| functionapp | Function App (Flex Consumption) | 5 Azure Functions: DomainCrawl, ProcessSingleUrl, MarkdownToSearchIndex, SearchQuery, ScheduledIngestion |
 | rbac | Role Assignments | Managed Identity permissions for Function App and AI Search |
 
 After infrastructure, the script also:
@@ -91,6 +101,8 @@ After infrastructure, the script also:
 | `-GptSkuName` | No | `GlobalStandard` | GPT deployment SKU: `GlobalStandard`, `Standard`, `DataZoneStandard` |
 | `-Suffix` | No | auto-generated | 4-char suffix for resource names (pass to redeploy to same resources) |
 | `-WhatIf` | No | — | Validate only — no changes made |
+
+> **`INGESTION_SCHEDULE`**: After deployment, configure the `INGESTION_SCHEDULE` app setting on the Function App to control the automatic re-crawl cadence. Default is `0 0 */6 * * *` (every 6 hours). Format: 6-field NCRONTAB `{second} {minute} {hour} {day} {month} {day-of-week}`. Update via Azure Portal → Function App → Configuration, or use `az functionapp config appsettings set`.
 
 ## Deployment Steps (What the Script Does)
 
@@ -191,6 +203,55 @@ The teardown script:
 
 ```powershell
 .\teardown.ps1 -ResourceGroup rg-webcrawler
+```
+
+## Clear Data
+
+To delete all crawl data **without destroying infrastructure** (blobs, queues, search index, knowledge base, and Cosmos DB pipeline logs), use the `clear-data.ps1` script:
+
+```powershell
+cd scripts
+.\clear-data.ps1 -ResourceGroup <your-rg>
+```
+
+Skip the confirmation prompt:
+
+```powershell
+.\clear-data.ps1 -ResourceGroup <your-rg> -SkipConfirm
+```
+
+### What Gets Cleared
+
+| Data | Location | Action |
+|------|----------|--------|
+| Markdown blobs | Storage Account → `markdown-output` container | All blobs deleted |
+| Queue messages | Storage Account → `url-processing` queue + poison queue | All messages cleared |
+| Search index | Azure AI Search → `web-content-index` | Index deleted |
+| Knowledge source | Azure AI Search → `web-content-source` | Deleted |
+| Knowledge base | Azure AI Search → `web-content-kb` | Deleted |
+| Pipeline logs | Cosmos DB → `ingestion-logs` + `query-logs` containers | All documents deleted (if Cosmos DB is provisioned) |
+
+> **Note:** The search index, knowledge source, and knowledge base are automatically re-created on the next crawl run by `ensure_search_resources()` at function startup.
+
+### When to Use
+
+- **Before a fresh re-crawl** — clear stale data from a previous domain configuration
+- **After changing `CRAWL_DOMAINS`** — remove content from previously crawled domains
+- **Debugging** — start from a clean slate without redeploying infrastructure
+- **Before teardown** — optional; `teardown.ps1` deletes the entire resource group anyway
+
+### Full Reset (Clear + Redeploy)
+
+To wipe all data and redeploy fresh code:
+
+```powershell
+# Clear data (keep infrastructure)
+cd scripts
+.\clear-data.ps1 -ResourceGroup <your-rg> -SkipConfirm
+
+# Redeploy code
+cd ..\deploy
+.\deploy.ps1 -ResourceGroup <your-rg> -Location <region> -Suffix <your-suffix>
 ```
 
 ## Infrastructure Files

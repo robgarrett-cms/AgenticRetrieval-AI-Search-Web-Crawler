@@ -11,19 +11,20 @@ An event-driven, serverless pipeline that **automatically crawls web domains**, 
   - [Overview](#overview)
   - [Features](#features)
   - [Architecture](#architecture)
-  - [How To run and deploy](#how-to-run-and-deploy)
+  - [How To Run and Deploy](#how-to-run-and-deploy)
   - [Project Structure](#project-structure)
   - [Configuration](#configuration)
   - [License](#license)
 
 ## Overview
 
-Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end pipeline:
+Five Azure Functions (Python 3.11, V2 programming model) forming an end-to-end pipeline. See [Architecture](docs/architecture.md) for the full event-driven data flow and layered code design.
 
-1. **DomainCrawl** — HTTP POST endpoint (`/api/crawl`) that triggers a BFS crawl of configured seed domains up to a configurable depth (default 2). Discovers same-domain links, fetches pages, converts to markdown, and stores in blob storage. Detects content changes via SHA-256 hashing to skip unchanged pages. Cleans up stale blobs for removed pages.
+1. **DomainCrawl** — HTTP POST endpoint (`/api/crawl`) that triggers a BFS crawl of configured seed domains up to a configurable depth (default 2). Discovers same-domain links, fetches pages, converts to markdown, and stores in blob storage. Detects content changes via SHA-256 hashing to skip unchanged pages. Cleans up stale blobs for removed pages. Includes a concurrency guard that returns HTTP 409 if a crawl is already in progress.
 2. **ProcessSingleUrl** — Queue trigger that picks up a single URL message, fetches the page, converts HTML to markdown, and stores the `.md` file in the output container. Auto-scales across instances.
 3. **MarkdownToSearchIndex** — Triggered when `.md` files land in the output container. Enriches the document with GPT summary/keywords, chunks the markdown, generates vector embeddings, and pushes documents into an Azure AI Search index configured for **Agentic Retrieval**.
 4. **SearchQuery** — HTTP POST endpoint (`/api/search`) that accepts a question and returns a grounded answer with citations via Agentic Retrieval.
+5. **ScheduledIngestion** — Timer trigger that automatically re-crawls all configured domains on a configurable schedule (`INGESTION_SCHEDULE`, default: every 6 hours). Reuses the same pipeline as DomainCrawl with a Cosmos DB-based concurrency guard to prevent overlapping runs.
 
 ## Features
 
@@ -41,6 +42,8 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 - **Batched API calls** — embeddings batched (16/req), document pushes batched (100/req) for cost and reliability
 - **Configurable rate limiting** — delay between requests to avoid overloading target servers
 - **Max URL cap** — configurable limit per domain per crawl run (default 100)
+- **Scheduled ingestion** — automatic re-crawl on a configurable timer schedule (default: every 6 hours) with Cosmos DB-based concurrency guard
+- **Concurrency guard** — prevents overlapping crawl runs from any trigger source (timer↔timer, timer↔manual, manual↔manual)
 - **Pydantic models** — structured, validated input/output
 - **VS Code F5 debugging** — launch config included
 
@@ -50,17 +53,21 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
   
 ![alt text](ReferenceArchitecture.svg)
 
-## How To run and deploy
+## How To Run and Deploy
 
-* [Azure Deployment Guide](docs/azure-deployment.md) — one-command deploy and teardown
-* [Local Development and Azure Deployment Guide](docs/local-development-and-deployment.md)
-
- 
+| Guide | Description |
+|-------|-------------|
+| [Azure Deployment Guide](docs/azure-deployment.md) | One-command deploy and teardown via Bicep + PowerShell |
+| [Local Development Guide](docs/local-development-and-deployment.md) | Clone, configure, run locally with `func start`, debug in VS Code |
+| [Permissions and Roles](docs/permissions-and-roles.md) | Complete RBAC reference for deployer, managed identity, and developer identities |
+| [Architecture](docs/architecture.md) | Event-driven data flow, layered code design, search index schema |
 
 ## Project Structure
 
+The codebase follows a strict layered architecture: `function_app.py` (triggers) → `managers/` (orchestration) → `services/` (atomic ops) → `models/` (data). See [Architecture — Layered Code Architecture](docs/architecture.md#layered-code-architecture) for details.
+
 ```
-├── function_app.py              # Four Azure Functions (DomainCrawl + ProcessSingleUrl + MarkdownToSearchIndex + SearchQuery)
+├── function_app.py              # Five Azure Functions (DomainCrawl + ProcessSingleUrl + MarkdownToSearchIndex + SearchQuery + ScheduledIngestion)
 ├── host.json                    # Functions host config (queue batchSize, blob parallelism, retry settings)
 ├── requirements.txt             # Pinned Python dependencies
 ├── local.settings.sample.json   # Template for local config
@@ -90,6 +97,8 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 
 ## Configuration
 
+All settings are configured via application settings (environment variables). See [Local Development Guide](docs/local-development-and-deployment.md) for setup instructions and [Azure Deployment Guide](docs/azure-deployment.md) for production configuration.
+
 | Environment Variable | Required | Default | Description |
 |---------------------|----------|---------|-------------|
 | `STORAGE_ACCOUNT_NAME` | Yes | — | Azure Storage account |
@@ -112,8 +121,11 @@ Four Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 | `CHUNK_MAX_TOKENS` | No | `512` | Max tokens per chunk |
 | `CHUNK_OVERLAP_TOKENS` | No | `50` | Token overlap between chunks |
 | `REASONING_EFFORT` | No | `medium` | Knowledge base reasoning effort (minimal/low/medium) |
+| `INGESTION_SCHEDULE` | No | `0 0 */6 * * *` | NCRONTAB cron expression for automatic re-crawl (6-field: `{sec} {min} {hr} {day} {mon} {dow}`) |
+| `COSMOS_ENDPOINT` | No | `""` | Cosmos DB endpoint for pipeline logging (empty = skip logging) |
+| `COSMOS_DATABASE_NAME` | No | `pipeline-logs` | Cosmos DB database name |
 
-See [quickstart](specs/010-domain-depth-crawl/quickstart.md) for detailed setup.
+For the full RBAC requirements (including Cosmos DB data plane roles), see [Permissions and Roles](docs/permissions-and-roles.md).
 
 
 ## License

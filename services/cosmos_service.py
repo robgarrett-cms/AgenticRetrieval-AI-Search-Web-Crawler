@@ -385,6 +385,61 @@ class CosmosLogService:
             )
         )
 
+    @classmethod
+    def has_active_crawl_run(cls) -> tuple[bool, dict | None]:
+        """Synchronous check for in-progress crawl runs in Cosmos DB.
+
+        Returns ``(True, {run_id, domain, started_at})`` if an active run
+        exists, or ``(False, None)`` if no run is in progress.
+
+        Cross-partition query on indexed fields (``/type/?``, ``/status/?``).
+        Cost: ~15–30 RU.  Uses tenacity retry (3 attempts, exponential
+        backoff).  Fail-open: returns ``(False, None)`` on Cosmos outage
+        or missing configuration to avoid blocking all crawls.
+        """
+        cls._ensure_initialized()
+        if cls._ingestion_container is None:
+            logger.warning("Cosmos not configured — concurrency guard disabled")
+            return (False, None)
+        try:
+            return cls._query_active_run()
+        except Exception as exc:  # noqa: BLE001 — fail-open guard
+            logger.warning(
+                "Concurrency guard query failed — allowing crawl to proceed",
+                extra={"error": str(exc), "error_type": type(exc).__name__},
+            )
+            return (False, None)
+
+    @classmethod
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(multiplier=1, min=2, max=15),
+        retry=retry_if_exception_type(Exception),
+        before_sleep=lambda rs: logger.warning(
+            "has_active_crawl_run retry attempt %d", rs.attempt_number
+        ),
+        reraise=True,
+    )
+    def _query_active_run(cls) -> tuple[bool, dict | None]:
+        """Execute the cross-partition query with tenacity retry."""
+        query = (
+            "SELECT TOP 1 c.run_id, c.domain, c.started_at "
+            "FROM c WHERE c.type = @type AND c.status = @status"
+        )
+        items = list(
+            cls._ingestion_container.query_items(
+                query=query,
+                parameters=[
+                    {"name": "@type", "value": "run_summary"},
+                    {"name": "@status", "value": "started"},
+                ],
+                enable_cross_partition_query=True,
+            )
+        )
+        if items:
+            return (True, items[0])
+        return (False, None)
+
 
 # ---------------------------------------------------------------------------
 # Helper: set Azure Functions TLS invocation_id on background thread

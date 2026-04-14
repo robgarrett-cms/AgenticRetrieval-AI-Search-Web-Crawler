@@ -22,6 +22,7 @@ This document consolidates every permission, role assignment, and access require
 - [Application RBAC (Function App Managed Identity)](#application-rbac-function-app-managed-identity)
 - [Service-to-Service RBAC (AI Search Managed Identity)](#service-to-service-rbac-ai-search-managed-identity)
 - [Local Development RBAC (Developer Identity)](#local-development-rbac-developer-identity)
+- [Cosmos DB Data Plane Role Assignment](#cosmos-db-data-plane-role-assignment)
 - [Azure Resource Provider Registrations](#azure-resource-provider-registrations)
 - [Role Definition Reference](#role-definition-reference)
 
@@ -117,8 +118,106 @@ When running locally with `func start`, `DefaultAzureCredential` authenticates a
 | **Search Index Data Contributor** | Azure AI Search | Push, query, and delete documents |
 | **Search Service Contributor** | Azure AI Search | Create index, knowledge source, knowledge base |
 | **Cognitive Services OpenAI User** | Azure OpenAI / AI Foundry | Call embedding and GPT models |
+| **Cosmos DB Built-in Data Contributor** | Cosmos DB Account | Read/write pipeline logs (run summaries, URL status, query logs). Required for browsing data in Cosmos Data Explorer. **Note:** This is a Cosmos DB *data plane* role assigned via `az cosmosdb sql role assignment create`, not a standard Azure RBAC role. |
 
 > **Note:** Local development requires **Storage Blob Data Owner** (not just Contributor) because the Azurite emulator may not be used for all operations, and local identity needs container creation rights.
+
+> **Cosmos DB Data Plane Roles:** Standard Azure RBAC roles (Reader, Contributor) do **not** grant access to Cosmos DB data. You must use the Cosmos-specific data plane roles via `az cosmosdb sql role assignment create`. When `disableLocalAuth: true`, the portal Data Explorer requires Entra ID auth — use [cosmos.azure.com](https://cosmos.azure.com) (standalone Data Explorer) instead of the embedded portal version.
+
+---
+
+## Cosmos DB Data Plane Role Assignment
+
+Cosmos DB uses a **separate RBAC system** from standard Azure IAM. The `az role assignment create` command (used for Storage, Search, OpenAI) does **not** work for Cosmos DB data access. You must use `az cosmosdb sql role assignment create` instead.
+
+### Built-in Data Plane Roles
+
+| Role | GUID | Permissions |
+|------|------|-------------|
+| **Cosmos DB Built-in Data Reader** | `00000000-0000-0000-0000-000000000001` | Read-only: query documents, read containers/databases |
+| **Cosmos DB Built-in Data Contributor** | `00000000-0000-0000-0000-000000000002` | Read + write: query, create, update, delete documents |
+
+### Assign Cosmos DB Data Contributor to Your Identity
+
+```bash
+# Get your principal ID and Cosmos account name
+PRINCIPAL_ID=$(az ad signed-in-user show --query id -o tsv)
+COSMOS_NAME=$(az cosmosdb list --resource-group <your-rg> --query "[0].name" -o tsv)
+
+# Assign Data Contributor (read + write)
+az cosmosdb sql role assignment create \
+  --account-name $COSMOS_NAME \
+  --resource-group <your-rg> \
+  --role-definition-id "00000000-0000-0000-0000-000000000002" \
+  --principal-id $PRINCIPAL_ID \
+  --scope "/"
+```
+
+**PowerShell equivalent:**
+
+```powershell
+$PRINCIPAL_ID = az ad signed-in-user show --query id -o tsv
+$COSMOS_NAME = az cosmosdb list --resource-group <your-rg> --query "[0].name" -o tsv
+
+az cosmosdb sql role assignment create `
+  --account-name $COSMOS_NAME `
+  --resource-group <your-rg> `
+  --role-definition-id "00000000-0000-0000-0000-000000000002" `
+  --principal-id $PRINCIPAL_ID `
+  --scope "/"
+```
+
+### Assign Read-Only Access (for operators who only need to view logs)
+
+```bash
+az cosmosdb sql role assignment create \
+  --account-name $COSMOS_NAME \
+  --resource-group <your-rg> \
+  --role-definition-id "00000000-0000-0000-0000-000000000001" \
+  --principal-id $PRINCIPAL_ID \
+  --scope "/"
+```
+
+### Assign to a Service Principal or Group
+
+Replace `$PRINCIPAL_ID` with the object ID of any Entra identity:
+
+```bash
+# For a service principal
+SP_ID=$(az ad sp show --id <app-id> --query id -o tsv)
+
+# For a security group
+GROUP_ID=$(az ad group show --group <group-name> --query id -o tsv)
+
+az cosmosdb sql role assignment create \
+  --account-name $COSMOS_NAME \
+  --resource-group <your-rg> \
+  --role-definition-id "00000000-0000-0000-0000-000000000002" \
+  --principal-id $SP_ID \
+  --scope "/"
+```
+
+### List Existing Cosmos DB Role Assignments
+
+```bash
+az cosmosdb sql role assignment list \
+  --account-name $COSMOS_NAME \
+  --resource-group <your-rg> \
+  --output table
+```
+
+### Delete a Cosmos DB Role Assignment
+
+```bash
+az cosmosdb sql role assignment delete \
+  --account-name $COSMOS_NAME \
+  --resource-group <your-rg> \
+  --role-assignment-id <assignment-id>
+```
+
+> **Propagation:** Cosmos DB data plane role assignments take up to 60 seconds to propagate. If you get a 403 immediately after assignment, wait and retry.
+
+> **Browsing Data:** With `disableLocalAuth: true` (the default for this solution), use the standalone Data Explorer at [cosmos.azure.com](https://cosmos.azure.com) — the embedded portal Data Explorer does not reliably support Entra ID authentication on serverless accounts.
 
 ---
 
@@ -153,3 +252,5 @@ Quick reference for all Azure built-in roles used by this solution.
 | Search Service Contributor | `7ca78c08-252a-4471-8644-bb5ff32d4ba0` | Management: indexes, knowledge bases |
 | Contributor | `b24988ac-6180-42a0-ab88-20f7382dd24c` | Create/manage resources |
 | User Access Administrator | `18d7d88d-d35e-4fb5-a5c3-7773c20a72d9` | Manage RBAC assignments |
+| Cosmos DB Built-in Data Reader | `00000000-0000-0000-0000-000000000001` | Cosmos data plane: read documents |
+| Cosmos DB Built-in Data Contributor | `00000000-0000-0000-0000-000000000002` | Cosmos data plane: read + write documents |
