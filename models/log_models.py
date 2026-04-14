@@ -80,6 +80,10 @@ class RunSummaryLog(BaseModel):
     # --- Search index metrics (set by last blob trigger) ---
     search_doc_count: int = 0
 
+    # --- Schedule metadata (Feature 015) ---
+    trigger_type: str = "manual"
+    schedule_expression: str = ""
+
 
 # ---------------------------------------------------------------------------
 # Ingestion logging — per-URL fetch status

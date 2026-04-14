@@ -59,7 +59,7 @@ def parse_crawl_config(req_body: dict | None, env: dict[str, str] | None = None)
     return configs
 
 
-def crawl_domain(config: CrawlConfig, run_id: str = "", invocation_id: str = "", trace_parent: str = "") -> DomainCrawlResult:
+def crawl_domain(config: CrawlConfig, run_id: str = "", invocation_id: str = "", trace_parent: str = "", trigger_type: str = "manual", schedule_expression: str = "") -> DomainCrawlResult:
     """BFS link discovery for a single seed domain.
 
     Discovers same-domain links via BFS (fetching HTML for link extraction
@@ -158,6 +158,8 @@ def crawl_domain(config: CrawlConfig, run_id: str = "", invocation_id: str = "",
             status="started",
             seed_url=config.seed_url,
             domain=config.domain,
+            trigger_type=trigger_type,
+            schedule_expression=schedule_expression,
             config=CrawlConfigLog(
                 max_depth=config.max_depth,
                 max_urls=config.max_urls,
@@ -203,6 +205,8 @@ def crawl_domain(config: CrawlConfig, run_id: str = "", invocation_id: str = "",
         CosmosLogService.log_run_completed(run_id, {
             "completed_at": datetime.now(timezone.utc).isoformat(),
             "status": "completed",
+            "trigger_type": trigger_type,
+            "schedule_expression": schedule_expression,
             "urls_discovered": result.pages_discovered,
             "urls_enqueued": result.urls_enqueued,
             "urls_skipped_non_html": result.urls_skipped_non_html,
@@ -297,7 +301,7 @@ def cleanup_stale_blobs(
     return deleted, total_index_deleted
 
 
-def run_crawl(configs: list[CrawlConfig], invocation_id: str = "", trace_parent: str = "") -> dict:
+def run_crawl(configs: list[CrawlConfig], invocation_id: str = "", trace_parent: str = "", trigger_type: str = "manual", schedule_expression: str = "") -> dict:
     """Execute crawl for all configured domains and return aggregated results."""
     started_at = datetime.now(timezone.utc)
     results: list[dict] = []
@@ -306,7 +310,7 @@ def run_crawl(configs: list[CrawlConfig], invocation_id: str = "", trace_parent:
     for config in configs:
         run_id = str(uuid.uuid4())
         run_ids.append(run_id)
-        domain_result = crawl_domain(config, run_id=run_id, invocation_id=invocation_id, trace_parent=trace_parent)
+        domain_result = crawl_domain(config, run_id=run_id, invocation_id=invocation_id, trace_parent=trace_parent, trigger_type=trigger_type, schedule_expression=schedule_expression)
         results.append(domain_result.model_dump())
 
     completed_at = datetime.now(timezone.utc)

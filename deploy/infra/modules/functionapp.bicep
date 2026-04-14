@@ -69,6 +69,9 @@ param cosmosEndpoint string = ''
 @description('Cosmos DB database name')
 param cosmosDatabaseName string = ''
 
+@description('NCRONTAB schedule for automatic ingestion (6-field cron expression)')
+param ingestionSchedule string = '0 0 */6 * * *'
+
 // Determine plan properties based on SKU
 var isFlexConsumption = hostingPlanSku == 'FC1'
 var isConsumption = hostingPlanSku == 'Y1'
@@ -254,6 +257,10 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         {
           name: 'COSMOS_DATABASE_NAME'
           value: cosmosDatabaseName
+        }
+        {
+          name: 'INGESTION_SCHEDULE'
+          value: ingestionSchedule
         }
       ])
     }

@@ -78,7 +78,8 @@ Edit `local.settings.json` with your Azure resource details:
     "AOAI_GPT_MODEL": "gpt-4.1",
     "CHUNK_MAX_TOKENS": "512",
     "CHUNK_OVERLAP_TOKENS": "50",
-    "REASONING_EFFORT": "medium"
+    "REASONING_EFFORT": "medium",
+    "INGESTION_SCHEDULE": "0 0 */6 * * *"
   }
 }
 ```
@@ -111,7 +112,7 @@ az search service update \
 func host start
 ```
 
-You should see four functions registered:
+You should see five functions registered:
 
 ```text
 Functions:
@@ -119,7 +120,10 @@ Functions:
     ProcessSingleUrl: queueTrigger
     MarkdownToSearchIndex: blobTrigger
     SearchQuery: [POST] http://localhost:7071/api/search
+    ScheduledIngestion: timerTrigger
 ```
+
+> **`INGESTION_SCHEDULE`**: Controls the automatic re-crawl schedule using 6-field NCRONTAB format: `{second} {minute} {hour} {day} {month} {day-of-week}`. Default is `0 0 */6 * * *` (every 6 hours). Common examples: `0 0 * * * *` (hourly), `0 0 0 * * *` (daily at midnight UTC), `0 */30 * * * *` (every 30 minutes).
 
 ### Step 6. Debug in VS Code
 

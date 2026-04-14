@@ -59,6 +59,9 @@ param embeddingSkuName string = 'GlobalStandard'
 @description('GPT deployment SKU name (GlobalStandard, Standard, DataZoneStandard)')
 param gptSkuName string = 'GlobalStandard'
 
+@description('NCRONTAB schedule for automatic ingestion (default: every 6 hours)')
+param ingestionSchedule string = '0 0 */6 * * *'
+
 // ---------------------------------------------------------------------------
 // Resource naming (per research.md R8)
 // ---------------------------------------------------------------------------
@@ -158,6 +161,7 @@ module functionApp 'modules/functionapp.bicep' = {
     crawlDiscoveryTimeoutSeconds: 300
     cosmosEndpoint: cosmosDb.outputs.cosmosEndpoint
     cosmosDatabaseName: cosmosDb.outputs.cosmosDatabaseName
+    ingestionSchedule: ingestionSchedule
   }
 }
 

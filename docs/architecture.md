@@ -104,12 +104,22 @@ This solution implements an **event-driven, serverless pipeline** that **automat
 
 ## Event-Driven Data Flow
 
-The pipeline is fully event-driven. No polling, no scheduled jobs — every action is triggered by an event. On cold start, `ensure_search_resources()` pre-creates the search index, knowledge source, and knowledge base to avoid race conditions when multiple triggers fire simultaneously.
+The pipeline is fully event-driven. Actions are triggered by events: blob creation, queue messages, HTTP requests, or timer schedules. On cold start, `ensure_search_resources()` pre-creates the search index, knowledge source, and knowledge base to avoid race conditions when multiple triggers fire simultaneously.
+
+### Stage 0 — Scheduled Ingestion (ScheduledIngestion)
+
+| Step | Action | Component |
+| ---- | ------ | --------- |
+| 1    | Timer trigger fires on a configurable NCRONTAB schedule (`INGESTION_SCHEDULE`, default: every 6 hours) | Function App |
+| 2    | Concurrency guard queries Cosmos DB for any `RunSummaryLog` with `status: "started"` — if a crawl is already in progress, execution is skipped with a warning | `CosmosLogService` |
+| 3    | If no active crawl, delegates to the same call chain as `DomainCrawl`: `parse_crawl_config(None)` → `run_crawl(configs)` | `domain_crawl_manager` |
+| 4    | Run metadata includes `trigger_type: "scheduled"` and `schedule_expression` for observability | `RunSummaryLog` |
 
 ### Stage 1 — Domain Discovery & Queue Fan-Out (DomainCrawl)
 
 | Step | Action | Component |
 | ---- | ------ | --------- |
+| 0    | Concurrency guard queries Cosmos DB for any `RunSummaryLog` with `status: "started"` — returns HTTP 409 if a crawl is already in progress | `CosmosLogService` |
 | 1    | Operator triggers `POST /api/crawl` (optionally overriding domains, depth, max_urls) | HTTP Client |
 | 2    | `DomainCrawl` function delegates to `domain_crawl_manager` which reads seed domains from `CRAWL_DOMAINS` | Function App |
 | 3    | For each seed domain, BFS discovery starts: fetch HTML for link extraction only, discover same-domain links, enforce depth limit (default 2) and max URL limit (default 300) | `domain_crawl_manager` |
