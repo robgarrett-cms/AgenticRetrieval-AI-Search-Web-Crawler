@@ -3,6 +3,7 @@
 import logging
 import os
 
+from azure.core.exceptions import HttpResponseError
 from azure.identity import DefaultAzureCredential
 from azure.search.documents.knowledgebases import KnowledgeBaseRetrievalClient
 from azure.search.documents.knowledgebases.models import (
@@ -11,10 +12,34 @@ from azure.search.documents.knowledgebases.models import (
     KnowledgeBaseRetrievalRequest,
     SearchIndexKnowledgeSourceParams,
 )
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+from services.circuit_breaker import circuit_breaker
 
 logger = logging.getLogger(__name__)
 
 _credential = DefaultAzureCredential()
+
+_cb = circuit_breaker("search-kb-retrieval", failure_threshold=5, cooldown_seconds=60)
+
+
+def _is_transient_error(exc: BaseException) -> bool:
+    """Return True for transient HTTP errors (429, 5xx) that should be retried."""
+    if isinstance(exc, HttpResponseError):
+        return exc.status_code == 429 or (exc.status_code is not None and exc.status_code >= 500)
+    return False
+
+
+@_cb
+@retry(
+    stop=stop_after_attempt(5),
+    wait=wait_exponential(multiplier=1, min=2, max=60),
+    retry=retry_if_exception_type(HttpResponseError),
+    before_sleep=lambda rs: logger.warning("KB retrieval retrying (attempt %d): %s", rs.attempt_number, rs.outcome.exception()),
+)
+def _retrieve_with_retry(client: KnowledgeBaseRetrievalClient, req: KnowledgeBaseRetrievalRequest):
+    """Execute the knowledge base retrieval with retry on transient errors."""
+    return client.retrieve(retrieval_request=req)
 
 
 def query_knowledge_base(question: str) -> dict:
@@ -50,7 +75,7 @@ def query_knowledge_base(question: str) -> dict:
         include_activity=True,
     )
 
-    result = client.retrieve(retrieval_request=req)
+    result = _retrieve_with_retry(client, req)
 
     # Extract answer text
     answer_parts = []

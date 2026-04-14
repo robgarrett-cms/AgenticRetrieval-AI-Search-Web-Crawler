@@ -43,10 +43,17 @@ def generate_document_id(source_url: str, chunk_index: int) -> str:
     return base64.urlsafe_b64encode(hash_bytes).decode("ascii")[:44]
 
 
+def _is_transient_search_error(exc: BaseException) -> bool:
+    """Return True for transient Search errors (429, 5xx) that should be retried."""
+    if isinstance(exc, HttpResponseError):
+        return exc.status_code == 429 or (exc.status_code is not None and exc.status_code >= 500)
+    return False
+
+
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=2, max=30),
-    retry=retry_if_exception_type(HttpResponseError),
+    retry=_is_transient_search_error,
     before_sleep=lambda rs: logger.warning("Document push retrying (attempt %d)", rs.attempt_number),
 )
 def _push_batch(batch: list[dict], endpoint: str, index_name: str) -> tuple[int, int]:

@@ -6,6 +6,8 @@ from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from openai import APITimeoutError, AzureOpenAI, RateLimitError
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from services.circuit_breaker import circuit_breaker
+
 logger = logging.getLogger(__name__)
 
 _credential = DefaultAzureCredential()
@@ -17,6 +19,8 @@ _client: AzureOpenAI | None = None
 
 # OpenAI embeddings API supports up to 16 items per request
 _EMBEDDING_BATCH_SIZE = 16
+
+_cb = circuit_breaker("openai-embedding", failure_threshold=5, cooldown_seconds=60)
 
 
 def _get_client() -> AzureOpenAI:
@@ -30,6 +34,7 @@ def _get_client() -> AzureOpenAI:
     return _client
 
 
+@_cb
 @retry(
     stop=stop_after_attempt(5),
     wait=wait_exponential(multiplier=1, min=2, max=60),

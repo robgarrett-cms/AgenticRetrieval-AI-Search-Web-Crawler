@@ -12,6 +12,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 from models.search_models import DocumentEnrichment
 from prompts.enrichment import ENRICHMENT_SYSTEM
 from services.embedding_service import generate_embeddings
+from services.circuit_breaker import circuit_breaker
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,8 @@ _token_provider = get_bearer_token_provider(
     os.environ.get("AOAI_TOKEN_SCOPE", "https://cognitiveservices.azure.com/.default"),
 )
 _client: AzureOpenAI | None = None
+
+_cb = circuit_breaker("openai-gpt", failure_threshold=5, cooldown_seconds=60)
 
 
 def _get_client() -> AzureOpenAI:
@@ -44,6 +47,7 @@ def _truncate_by_tokens(content: str, max_tokens: int = 28000) -> str:
     return encoding.decode(tokens[:max_tokens])
 
 
+@_cb
 @retry(
     stop=stop_after_attempt(8),
     wait=wait_exponential(multiplier=2, min=4, max=120),
