@@ -62,7 +62,7 @@ For each successfully processed URL, one markdown file is written to the output 
 | `OUTPUT_CONTAINER_NAME` | Yes | — | Container name for output `.md` files |
 | `URL_FETCH_TIMEOUT_SECONDS` | No | `30` | HTTP timeout per URL fetch |
 | `MAX_CONTENT_SIZE_BYTES` | No | `5242880` (5 MB) | Maximum page size to process |
-| `USER_AGENT` | No | `AgenticRetrieval-WebCrawler/1.0` | User-Agent header for HTTP requests |
+| `USER_AGENT` | No | `CMS-Azure-Chatbot/1.0` | User-Agent header for HTTP requests |
 
 ### Logging Contract
 

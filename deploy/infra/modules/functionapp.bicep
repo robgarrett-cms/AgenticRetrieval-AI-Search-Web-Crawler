@@ -224,7 +224,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         }
         {
           name: 'USER_AGENT'
-          value: 'AgenticRetrieval-WebCrawler/1.0'
+          value: 'CMS-Azure-Chatbot/1.0'
         }
         {
           name: 'CRAWL_DOMAINS'
