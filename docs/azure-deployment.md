@@ -1,7 +1,7 @@
 ---
 title: Azure Deployment Guide
 description: One-command deployment guide for the AgenticRetrieval-AI-Search-Web-Crawler solution to Azure
-author: Kidambi
+authors: Kidambi, TJ
 ms.date: 2026-04-14
 ms.topic: how-to
 keywords:
