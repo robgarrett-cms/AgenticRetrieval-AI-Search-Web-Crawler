@@ -16,7 +16,7 @@ def _get_http_client() -> httpx.Client:
         with _http_lock:
             if _http_client is None:
                 timeout_seconds = int(os.environ.get("URL_FETCH_TIMEOUT_SECONDS", "30"))
-                user_agent = os.environ.get("USER_AGENT", "AgenticRetrieval-WebCrawler/1.0")
+                user_agent = os.environ.get("USER_AGENT", "CMS-Azure-Chatbot/1.0")
                 _http_client = httpx.Client(
                     timeout=timeout_seconds,
                     follow_redirects=True,
