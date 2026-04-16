@@ -110,7 +110,7 @@ All settings are configured via application settings (environment variables). Se
 | `CRAWL_MAX_URLS` | No | `100` | Max URLs to process per domain per crawl |
 | `URL_FETCH_TIMEOUT_SECONDS` | No | `30` | HTTP timeout per URL |
 | `MAX_CONTENT_SIZE_BYTES` | No | `5242880` | Max page size (5 MB) |
-| `USER_AGENT` | No | `AgenticRetrieval-WebCrawler/1.0` | HTTP User-Agent header |
+| `USER_AGENT` | No | `CMS-Azure-Chatbot/1.0` | HTTP User-Agent header |
 | `SEARCH_ENDPOINT` | Yes | — | Azure AI Search endpoint |
 | `SEARCH_INDEX_NAME` | Yes | — | Search index name |
 | `KNOWLEDGE_SOURCE_NAME` | Yes | — | Knowledge source name |

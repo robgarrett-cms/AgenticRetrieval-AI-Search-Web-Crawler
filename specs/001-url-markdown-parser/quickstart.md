@@ -45,7 +45,7 @@ Copy `local.settings.sample.json` to `local.settings.json` and fill in:
     "OUTPUT_CONTAINER_NAME": "markdown-output",
     "URL_FETCH_TIMEOUT_SECONDS": "30",
     "MAX_CONTENT_SIZE_BYTES": "5242880",
-    "USER_AGENT": "AgenticRetrieval-WebCrawler/1.0"
+    "USER_AGENT": "CMS-Azure-Chatbot/1.0"
   }
 }
 ```
