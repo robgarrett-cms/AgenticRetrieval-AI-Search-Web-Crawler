@@ -176,7 +176,7 @@ while ($deployRunning) {
         $deployRunning = $false
     }
 
-    # Poll operations (suppress errors — deployment may not be registered yet)
+    # Poll operations (suppress errors -- deployment may not be registered yet)
     try {
         $opsJson = az deployment operation group list `
             --resource-group $ResourceGroup `
@@ -218,7 +218,7 @@ $rawOutput = Receive-Job -Job $deployJob -Wait -ErrorVariable deployErrors 2>&1
 $jobHadError = $deployJob.State -eq 'Failed'
 Remove-Job -Job $deployJob
 
-# Check for errors — surface detailed deployment operation errors
+# Check for errors -- surface detailed deployment operation errors
 if (-not $rawOutput -or $jobHadError) {
     Write-Host ""
     Write-Host "=== Deployment FAILED ===" -ForegroundColor Red
@@ -229,7 +229,7 @@ if (-not $rawOutput -or $jobHadError) {
         }
     }
     if ($rawOutput) {
-        # rawOutput may contain mixed stdout/stderr — show it all
+        # rawOutput may contain mixed stdout/stderr -- show it all
         foreach ($line in $rawOutput) {
             Write-Host "  $line" -ForegroundColor Red
         }
@@ -271,7 +271,7 @@ if (-not $rawOutput -or $jobHadError) {
 $deployOutput = $rawOutput | Where-Object { $_ -is [string] } | Out-String | ConvertFrom-Json
 if (-not $deployOutput -or -not $deployOutput.properties) {
     Write-Host $rawOutput -ForegroundColor Red
-    Write-Error "Bicep deployment failed — could not parse ARM output."
+    Write-Error "Bicep deployment failed -- could not parse ARM output."
     exit 1
 }
 
@@ -315,7 +315,7 @@ while ($readyWait -lt 60) {
     } catch {}
     Start-Sleep -Seconds 10
     $readyWait += 10
-    Write-Host "       Waiting... ($readyWait/120 s)" -ForegroundColor Gray
+    Write-Host "       Waiting... $($readyWait)/120 s" -ForegroundColor Gray
 }
 Write-Host "       Function App is responding." -ForegroundColor Gray
 
@@ -408,7 +408,7 @@ while ($funcWait -lt 180) {
     }
     Start-Sleep -Seconds 10
     $funcWait += 10
-    Write-Host "       Waiting for functions to load... ($funcWait/180 s)" -ForegroundColor Gray
+    Write-Host "       Waiting for functions to load... $($funcWait)/180 s" -ForegroundColor Gray
 }
 
 # Now get the blob extension key
@@ -424,7 +424,7 @@ while ($waited -lt $maxWait) {
     if ($blobKey -and $blobKey -ne 'null' -and $blobKey -ne '') { break }
     Start-Sleep -Seconds 5
     $waited += 5
-    Write-Host "       Waiting for blobs_extension key... ($waited/$maxWait s)" -ForegroundColor Gray
+    Write-Host "       Waiting for blobs_extension key... $($waited)/$($maxWait) s" -ForegroundColor Gray
 }
 if (-not $blobKey -or $blobKey -eq 'null') {
     Write-Warning "       Could not retrieve blob extension key after ${maxWait}s."
@@ -466,7 +466,7 @@ if ($skipEventGrid) {
         --output none 2>$null
 
     Write-Host "       Creating subscription: markdown-output -> MarkdownToSearchIndex" -ForegroundColor Gray
-    $mdOutputEndpoint = """https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"""
+    $mdOutputEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"
     $ErrorActionPreference = 'Continue'
     az eventgrid system-topic event-subscription create `
         --name "markdown-output-sub" `
