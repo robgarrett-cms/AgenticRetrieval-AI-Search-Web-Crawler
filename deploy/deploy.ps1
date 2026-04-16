@@ -213,21 +213,65 @@ while ($deployRunning) {
     if ($deployRunning) { Start-Sleep -Seconds 8 }
 }
 
-# Collect the job output
-$rawOutput = Receive-Job -Job $deployJob -Wait
+# Collect the job output (stdout + stderr)
+$rawOutput = Receive-Job -Job $deployJob -Wait -ErrorVariable deployErrors 2>&1
+$jobHadError = $deployJob.State -eq 'Failed'
 Remove-Job -Job $deployJob
 
-# Check for errors
-if (-not $rawOutput) {
+# Check for errors — surface detailed deployment operation errors
+if (-not $rawOutput -or $jobHadError) {
     Write-Host ""
-    Write-Error "Bicep deployment failed. Check the errors above."
+    Write-Host "=== Deployment FAILED ===" -ForegroundColor Red
+    # Show any stderr from the job
+    if ($deployErrors) {
+        foreach ($err in $deployErrors) {
+            Write-Host "  $err" -ForegroundColor Red
+        }
+    }
+    if ($rawOutput) {
+        # rawOutput may contain mixed stdout/stderr — show it all
+        foreach ($line in $rawOutput) {
+            Write-Host "  $line" -ForegroundColor Red
+        }
+    }
+    # Fetch detailed per-resource errors from the deployment operations
+    Write-Host ""
+    Write-Host "--- Detailed deployment errors ---" -ForegroundColor Yellow
+    try {
+        $failedOps = az deployment operation group list `
+            --resource-group $ResourceGroup `
+            --name $deploymentName `
+            --query "[?properties.provisioningState=='Failed'].{resource:properties.targetResource.resourceName, type:properties.targetResource.resourceType, error:properties.statusMessage.error}" `
+            --output json 2>$null | ConvertFrom-Json
+        if ($failedOps) {
+            foreach ($fop in $failedOps) {
+                Write-Host "  Resource : $($fop.resource) [$($fop.type)]" -ForegroundColor Red
+                if ($fop.error) {
+                    Write-Host "  Code     : $($fop.error.code)" -ForegroundColor Red
+                    Write-Host "  Message  : $($fop.error.message)" -ForegroundColor Red
+                    # Some errors have nested 'details' array
+                    if ($fop.error.details) {
+                        foreach ($detail in $fop.error.details) {
+                            Write-Host "    Detail : [$($detail.code)] $($detail.message)" -ForegroundColor Red
+                        }
+                    }
+                }
+                Write-Host ""
+            }
+        } else {
+            Write-Host "  (No operation-level details available. The deployment may not have started.)" -ForegroundColor Gray
+        }
+    } catch {
+        Write-Host "  (Could not fetch operation details: $_)" -ForegroundColor Gray
+    }
+    Write-Error "Bicep deployment failed. See detailed errors above."
     exit 1
 }
 
-$deployOutput = $rawOutput | ConvertFrom-Json
+$deployOutput = $rawOutput | Where-Object { $_ -is [string] } | Out-String | ConvertFrom-Json
 if (-not $deployOutput -or -not $deployOutput.properties) {
     Write-Host $rawOutput -ForegroundColor Red
-    Write-Error "Bicep deployment failed."
+    Write-Error "Bicep deployment failed — could not parse ARM output."
     exit 1
 }
 
