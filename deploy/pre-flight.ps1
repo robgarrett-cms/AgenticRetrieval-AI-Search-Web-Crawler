@@ -82,6 +82,7 @@ $script:fixCount = 0
 $script:manualFixItems = [System.Collections.Generic.List[string]]::new()
 $script:hasReadOnlyLock = $false
 $script:policyBlocksRegion = $false
+$script:policyBlocksDeployment = $false
 
 function Invoke-AzCli {
     <#
@@ -871,6 +872,8 @@ if (-not $allPolicyAssignments) {
 
     if ($policyIssues -eq 0) {
         Write-Pass "No blocking policies detected among $($enforcedPolicies.Count) enforced assignment(s)"
+    } elseif ($policyIssues -gt 0) {
+        $script:policyBlocksDeployment = $true
     } else {
         if ($AutoFix -and $blockingAssignments.Count -gt 0) {
             Write-Fix "Attempting to create policy exemptions for blocking assignments..."
@@ -1014,7 +1017,10 @@ if (-not $searchUsage) {
 #
 # Guard: if a ReadOnly or CanNotDelete lock exists at the subscription level we
 # cannot safely create/cleanup probe resources, so we skip the probe entirely.
-if ($script:hasReadOnlyLock) {
+if ($script:policyBlocksDeployment) {
+    Write-Warn "Skipping capacity probe - Azure Policy blocks deployment (detected in step 4)"
+    Write-Info "Resolve policy issues before probing region capacity"
+} elseif ($script:hasReadOnlyLock) {
     Write-Warn "Skipping capacity probe - subscription has a ReadOnly lock (detected in step 2)"
 } else {
     Write-Info "Checking for subscription-level delete locks..."
@@ -1047,6 +1053,13 @@ if ($script:hasReadOnlyLock) {
                         Write-Info "Try a different region: northcentralus, southcentralus"
                         if ($AutoFix) {
                             $script:manualFixItems.Add("[6/10] Region '$Location' out of Search infrastructure capacity - choose a different region")
+                        }
+                    } elseif ($probeOutput -match 'RequestDisallowedByPolicy') {
+                        Write-Fail "Azure Policy blocked the capacity probe for $SearchSku Search in $Location"
+                        Write-Info "A policy is preventing creation of Search resources."
+                        Write-Info "Resolve the policy restriction, request an exemption, or check step 4 output."
+                        if ($AutoFix) {
+                            $script:manualFixItems.Add("[6/10] Azure Policy blocks Search service creation in $Location - resolve policy or request exemption")
                         }
                     } else {
                         Write-Warn "Capacity probe returned an unexpected error:"
