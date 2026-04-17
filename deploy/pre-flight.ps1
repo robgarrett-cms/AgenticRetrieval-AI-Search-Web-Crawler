@@ -471,9 +471,8 @@ if (-not $roleAssignments) {
         Write-Info "  - $r"
     }
 
-    # Collect all allowed/denied actions across all assigned roles
-    $allAllowedActions = @()
-    $allDeniedActions  = @()
+    # Collect per-role permission sets (notActions only subtract within the same role)
+    $rolePermissions = [System.Collections.Generic.List[PSCustomObject]]::new()
 
     Write-Info "Resolving role definitions..."
     $roleIndex = 0
@@ -482,8 +481,11 @@ if (-not $roleAssignments) {
         Write-Host "       Resolving $roleIndex/$($uniqueRoles.Count): $role...                                        `r" -ForegroundColor DarkGray -NoNewline
         $roleDef = Invoke-AzCli "role definition list --name '$role' --query ""[0].{actions:permissions[0].actions, notActions:permissions[0].notActions}"""
         if ($roleDef) {
-            if ($roleDef.actions)    { $allAllowedActions += $roleDef.actions }
-            if ($roleDef.notActions) { $allDeniedActions  += $roleDef.notActions }
+            $rolePermissions.Add([PSCustomObject]@{
+                Name       = $role
+                Actions    = @($roleDef.actions)
+                NotActions = @($roleDef.notActions)
+            })
         }
     }
     Write-Host "       Resolved $($uniqueRoles.Count) role definitions                                              " -ForegroundColor Gray
@@ -498,14 +500,26 @@ if (-not $roleAssignments) {
     }
 
     function Test-ActionAllowed {
-        param([string]$Action, [string[]]$Allowed, [string[]]$Denied)
-        # Check if explicitly denied first
-        foreach ($d in $Denied) {
-            if (Test-ActionMatch -Pattern $d -Action $Action) { return $false }
-        }
-        # Check if allowed
-        foreach ($a in $Allowed) {
-            if (Test-ActionMatch -Pattern $a -Action $Action) { return $true }
+        <#
+        .SYNOPSIS
+          Azure RBAC: an action is allowed if ANY role grants it.
+          notActions only carve out exceptions within the SAME role definition,
+          not across roles. So we evaluate each role independently.
+        #>
+        param([string]$Action, [System.Collections.Generic.List[PSCustomObject]]$RolePermissions)
+        foreach ($rp in $RolePermissions) {
+            # Check if this role's actions match
+            $granted = $false
+            foreach ($a in $rp.Actions) {
+                if (Test-ActionMatch -Pattern $a -Action $Action) { $granted = $true; break }
+            }
+            if (-not $granted) { continue }
+            # Check if this role's notActions exclude it
+            $excluded = $false
+            foreach ($d in $rp.NotActions) {
+                if (Test-ActionMatch -Pattern $d -Action $Action) { $excluded = $true; break }
+            }
+            if (-not $excluded) { return $true }
         }
         return $false
     }
@@ -514,7 +528,7 @@ if (-not $roleAssignments) {
     Write-Info "Checking $($requiredActions.Count) required actions against role permissions..."
     $missingActions = @()
     foreach ($action in $requiredActions) {
-        if (-not (Test-ActionAllowed -Action $action -Allowed $allAllowedActions -Denied $allDeniedActions)) {
+        if (-not (Test-ActionAllowed -Action $action -RolePermissions $rolePermissions)) {
             $missingActions += $action
         }
     }
