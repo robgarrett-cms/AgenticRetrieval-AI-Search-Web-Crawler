@@ -641,7 +641,18 @@ if (-not $allPolicyAssignments) {
         '58440f8a-10c5-4151-bdce-dfbaad4a20b7' = 'CosmosDBPrivateLink'
         # Search services should use private link
         '0fda3595-9f2b-4592-8675-4231d6fa82fe' = 'SearchPrivateLink'
-        # Function apps should use private link (placeholder - similar concept)
+        # Storage accounts should disable public network access
+        'b2982f36-99f2-4db5-8eff-283140c09693' = 'StoragePublicNetworkAccess'
+        # Azure Cosmos DB should disable public network access
+        '797b37f7-06b8-444c-b1ad-fc62867f335a' = 'CosmosDBPublicNetworkAccess'
+        # Azure AI Search services should disable public network access
+        'ee980b6d-0eca-4501-8d54-f6290fd512c3' = 'SearchPublicNetworkAccess'
+        # Cognitive Services accounts should disable public network access (deprecated)
+        '0725b4dd-7e76-479c-a735-68e7ee23d5ca' = 'CogServicesPublicNetworkAccess'
+        # Function apps should disable public network access
+        '969ac98b-88a8-449f-883c-2e9adb123127' = 'FunctionAppPublicNetworkAccess'
+        # App Service apps should disable public network access
+        '1b5ef780-c53c-4a64-87f3-bb9c8c8094ba' = 'AppServicePublicNetworkAccess'
         # Allowed virtual machine size SKUs (unlikely but sometimes applied broadly)
         'cccc23c7-8427-4f53-ad12-b6a63eb452b3' = 'AllowedVMSKUs'
     }
@@ -653,11 +664,44 @@ if (-not $allPolicyAssignments) {
         $defId = $pa.policyDefinitionId
         if (-not $defId) { continue }
 
-        # Extract the GUID from the definition ID (last segment)
-        $defGuid = ($defId -split '/')[-1]
-        $policyType = $policyChecks[$defGuid]
         $displayName = if ($pa.displayName) { $pa.displayName } else { $pa.name }
-        $isBlocking = $false
+        $isInitiative = $defId -match 'policySetDefinitions'
+
+        # Build a list of (defGuid, policyType, refId) tuples to evaluate.
+        # For a standalone policy, there is one entry with no refId.
+        # For an initiative, we resolve each definition within it.
+        $defsToCheck = @()
+
+        if ($isInitiative) {
+            # Resolve individual definitions within the initiative
+            $setDefs = Invoke-AzCli "policy set-definition show --name '$(($defId -split '/')[-1])' --query ""policyDefinitions[].{defId:policyDefinitionId, refId:policyDefinitionReferenceId}"""
+            if ($setDefs) {
+                foreach ($sd in $setDefs) {
+                    $sdGuid = ($sd.defId -split '/')[-1]
+                    $sdType = $policyChecks[$sdGuid]
+                    if ($sdType) {
+                        $defsToCheck += @{ Guid = $sdGuid; Type = $sdType; RefId = $sd.refId }
+                    }
+                }
+            }
+            if ($defsToCheck.Count -eq 0) {
+                # Initiative has no known blocking definitions - skip detailed checks
+                continue
+            }
+        } else {
+            # Standalone policy
+            $defGuid = ($defId -split '/')[-1]
+            $policyType = $policyChecks[$defGuid]
+            if (-not $policyType) { continue }
+            $defsToCheck += @{ Guid = $defGuid; Type = $policyType; RefId = $null }
+        }
+
+        # Track which definition reference IDs within this assignment are blockers
+        $blockingRefIds = [System.Collections.Generic.List[string]]::new()
+
+        foreach ($defEntry in $defsToCheck) {
+            $policyType = $defEntry.Type
+            $isBlocking = $false
 
         switch ($policyType) {
             'AllowedLocations' {
@@ -764,24 +808,48 @@ if (-not $allPolicyAssignments) {
                 $policyIssues++
                 $isBlocking = $true
             }
+            { $_ -match 'PublicNetworkAccess' } {
+                $svcLabel = switch -Wildcard ($_) {
+                    'Storage*'       { 'Storage Account' }
+                    'CosmosDB*'      { 'Cosmos DB' }
+                    'Search*'        { 'AI Search' }
+                    'CogServices*'   { 'AI Services / Cognitive Services' }
+                    'FunctionApp*'   { 'Function App' }
+                    'AppService*'    { 'App Service' }
+                    default          { 'PaaS service' }
+                }
+                Write-Warn "$svcLabel public network access policy: $displayName"
+                Write-Info "This solution does not use private networking"
+                Write-Info "$svcLabel resources are created with public network access enabled"
+                $policyIssues++
+                $isBlocking = $true
+            }
             { $_ -match 'NetworkRestriction|PrivateLink' } {
                 Write-Warn "Network restriction policy detected: $displayName"
-                Write-Info "Policy may require private endpoints or deny public network access"
+                Write-Info "Policy may require private endpoints or VNet service endpoints"
                 Write-Info "deploy.ps1 creates resources with default (public) network settings"
                 $policyIssues++
                 $isBlocking = $true
             }
         }
-        if ($isBlocking) {
-            $blockingAssignments.Add($pa)
-        }
-    }
+            if ($isBlocking -and $defEntry.RefId) {
+                $blockingRefIds.Add($defEntry.RefId)
+            }
+        } # end foreach defEntry
 
-    # Also check for any initiative/policy set assignments that could contain blocking policies
-    $initiativeCount = @($enforcedPolicies | Where-Object { $_.policyDefinitionId -match 'policySetDefinitions' }).Count
-    if ($initiativeCount -gt 0) {
-        Write-Warn "Includes $initiativeCount policy initiative(s) - individual policies within cannot be fully evaluated"
-        Write-Info "If deployment fails with PolicyViolation, check initiative definitions in the Azure portal"
+        if ($blockingRefIds.Count -gt 0) {
+            # Initiative with specific blocking definitions
+            $ba = $pa.PSObject.Copy()
+            $ba | Add-Member -NotePropertyName 'blockingRefIds' -NotePropertyValue $blockingRefIds -Force
+            $ba | Add-Member -NotePropertyName 'isInitiative' -NotePropertyValue $true -Force
+            $blockingAssignments.Add($ba)
+        } elseif (-not $isInitiative -and $isBlocking) {
+            # Standalone policy that was blocking
+            $ba = $pa.PSObject.Copy()
+            $ba | Add-Member -NotePropertyName 'blockingRefIds' -NotePropertyValue $null -Force
+            $ba | Add-Member -NotePropertyName 'isInitiative' -NotePropertyValue $false -Force
+            $blockingAssignments.Add($ba)
+        }
     }
 
     if ($policyIssues -eq 0) {
@@ -792,8 +860,20 @@ if (-not $allPolicyAssignments) {
             foreach ($ba in $blockingAssignments) {
                 $baName = if ($ba.displayName) { $ba.displayName } else { $ba.name }
                 $exemptionName = "preflight-exempt-$($ba.name)" -replace '[^a-zA-Z0-9\-]', '' | ForEach-Object { $_.Substring(0, [Math]::Min($_.Length, 64)) }
-                Write-Info "  Creating exemption for: $baName"
-                $exemptResult = Invoke-AzCli "policy exemption create --name '$exemptionName' --policy-assignment '$($ba.name)' --exemption-category 'Waiver' --display-name 'Pre-flight auto-exemption: $baName' --description 'Created by pre-flight.ps1 -AutoFix to unblock deployment'"
+
+                if ($ba.isInitiative -and $ba.blockingRefIds -and $ba.blockingRefIds.Count -gt 0) {
+                    # Scope exemption to specific definitions within the initiative
+                    $refIdArgs = ($ba.blockingRefIds | ForEach-Object { "'$_'" }) -join ' '
+                    Write-Info "  Creating scoped exemption for $($ba.blockingRefIds.Count) definition(s) in initiative: $baName"
+                    foreach ($rid in $ba.blockingRefIds) {
+                        Write-Info "    - $rid"
+                    }
+                    $exemptResult = Invoke-AzCli "policy exemption create --name '$exemptionName' --policy-assignment '$($ba.name)' --policy-definition-reference-ids $refIdArgs --exemption-category 'Waiver' --display-name 'Pre-flight auto-exemption: $baName' --description 'Created by pre-flight.ps1 -AutoFix to unblock deployment (scoped to specific definitions)'"
+                } else {
+                    Write-Info "  Creating exemption for: $baName"
+                    $exemptResult = Invoke-AzCli "policy exemption create --name '$exemptionName' --policy-assignment '$($ba.name)' --exemption-category 'Waiver' --display-name 'Pre-flight auto-exemption: $baName' --description 'Created by pre-flight.ps1 -AutoFix to unblock deployment'"
+                }
+
                 if ($exemptResult) {
                     Write-Pass "Exemption created: $exemptionName"
                 } else {
