@@ -1283,7 +1283,3 @@ if ($AutoFix -and $script:manualFixItems.Count -gt 0) {
     }
     Write-Host ""
 }
-
-Write-Host ""
-Write-Host "  Next step: .\deploy.ps1 -ResourceGroup <name> -Location $Location" -ForegroundColor Gray
-Write-Host ""
