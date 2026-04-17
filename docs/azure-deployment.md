@@ -22,56 +22,35 @@ permission, and capacity check to run **before** deploying.
 
 ## Table of Contents
 
-1. [Prerequisites — Tools to Install](#1-prerequisites--tools-to-install)
-2. [Azure Subscription & Permissions](#2-azure-subscription--permissions)
-3. [Clone the Repository](#3-clone-the-repository)
-4. [Authenticate to Azure](#4-authenticate-to-azure)
-5. [Choose a Region & Check Capacity](#5-choose-a-region--check-capacity)
-6. [Run the Deployment](#6-run-the-deployment)
-7. [Verify the Deployment](#7-verify-the-deployment)
-8. [Testing After Deployment](#8-testing-after-deployment)
-9. [Troubleshooting / Common Failures](#9-troubleshooting--common-failures)
-10. [Clear Data (Without Destroying Infrastructure)](#10-clear-data-without-destroying-infrastructure)
-11. [Tear Down](#11-tear-down)
-12. [Infrastructure Files](#12-infrastructure-files)
+1. [Prerequisites](#1-prerequisites)
+2. [Clone the Repository](#2-clone-the-repository)
+3. [Run the Pre-Flight Check](#3-run-the-pre-flight-check)
+4. [Run the Deployment](#4-run-the-deployment)
+5. [Verify the Deployment](#5-verify-the-deployment)
+6. [Testing After Deployment](#6-testing-after-deployment)
+7. [Troubleshooting / Common Failures](#7-troubleshooting--common-failures)
+8. [Clear Data (Without Destroying Infrastructure)](#8-clear-data-without-destroying-infrastructure)
+9. [Tear Down](#9-tear-down)
+10. [Infrastructure Files](#10-infrastructure-files)
 
 ---
 
-## 1. Prerequisites — Tools to Install
+## 1. Prerequisites
 
-We need **two** command-line tools plus **Windows PowerShell 5.1** (already built into
-Windows 10/11 and Windows Server 2016+).  All commands below are for PowerShell on Windows.
+### 1.1 Local tools
 
-### 1.1 Git (for cloning the repo)
+| Tool | Version | Install |
+|------|---------|---------|
+| **Git** | any recent | <https://git-scm.com/download/win> |
+| **Azure CLI** (`az`) | **2.60+** | <https://learn.microsoft.com/cli/azure/install-azure-cli-windows> |
+| **Bicep CLI** | 0.30+ (ships with `az`) | `az bicep upgrade` |
+| **PowerShell** | **5.1+** (built into Windows) | Pre-installed on Windows 10/11/Server 2016+ |
 
-Download and install from <https://git-scm.com/download/win>.
-Accept all defaults during the installer.
+> PowerShell 7 also works but is not required.
 
-Verify after install:
+After installing Azure CLI, **close and reopen** PowerShell so `az` is on the PATH.
 
-```powershell
-git --version
-# Expected: git version 2.x.x
-```
-
-### 1.2 Azure CLI (`az`)
-
-Download and install the MSI from <https://learn.microsoft.com/cli/azure/install-azure-cli-windows>.
-
-> **Important:** After installation, **close and reopen** the PowerShell window so the
-> `az` command is on the PATH.
-
-Verify and print version:
-
-```powershell
-az version
-```
-
-Azure CLI **2.60+** is required (the solution uses Bicep features and API versions that
-require a recent CLI).  If the installed version is older, download the latest MSI from
-the link above and run the installer again.
-
-#### Disable auto-upgrade (recommended)
+#### Disable Azure CLI auto-upgrade (recommended)
 
 Auto-upgrade can pop up an MSI installer mid-deployment and block the script:
 
@@ -80,104 +59,43 @@ az config set auto-upgrade.enable=no
 az config set auto-upgrade.prompt=no
 ```
 
-#### Ensure Bicep is current
+#### Tools NOT needed
 
-The deploy script uses Bicep templates.  Bicep ships with the Azure CLI but can lag
-behind.  Upgrade explicitly:
+The deploy script handles everything via `az` CLI. You do **not** need Azure Functions
+Core Tools, Azure Developer CLI (`azd`), Node.js, npm, or a local Python install.
 
-```powershell
-az bicep upgrade
-az bicep version
-# Should be 0.30+ (ideally 0.42+)
-```
+### 1.2 Azure subscription & permissions
 
-### 1.3 PowerShell 5.1 (built into Windows)
+The deploying account needs the ability to create resource groups, deploy ARM/Bicep
+resources, create RBAC role assignments, and register resource providers.
 
-The deploy script works with **Windows PowerShell 5.1**, which is pre-installed on
-Windows 10, Windows 11, and Windows Server 2016+.  No additional PowerShell install is
-required.
-
-Verify the version:
-
-```powershell
-$PSVersionTable.PSVersion
-# Major should be 5 (minor 1) or higher
-```
-
-> **Note:** PowerShell 7 also works if already installed, but it is not required.
-
-### 1.4 Tools NOT Needed
-
-The deploy script handles everything via `az` CLI.  The following are **not** needed:
-
-- Azure Functions Core Tools (`func`)
-- Azure Developer CLI (`azd`)
-- Node.js / npm
-- Python (the Python runtime runs in Azure, not locally)
-
----
-
-## 2. Azure Subscription & Permissions
-
-### 2.1 What the deployment creates
-
-| Resource | Azure Type | Default SKU | Notes |
-|---|---|---|---|
-| Resource Group | `Microsoft.Resources/resourceGroups` | — | Container for all resources |
-| Storage Account | `Microsoft.Storage/storageAccounts` | Standard_LRS | Blob containers + queue |
-| Application Insights + Log Analytics | `Microsoft.Insights` / `Microsoft.OperationalInsights` | — | Monitoring |
-| Azure AI Search | `Microsoft.Search/searchServices` | **Standard** | RBAC-only (no API keys) |
-| Azure AI Services (OpenAI) | `Microsoft.CognitiveServices/accounts` | S0 | text-embedding-3-large + gpt-4.1 |
-| Cosmos DB | `Microsoft.DocumentDB/databaseAccounts` | Serverless | Chat / pipeline logs |
-| Function App + App Service Plan | `Microsoft.Web/sites` | **Flex Consumption (FC1)** | Python 3.11, Linux |
-| RBAC Role Assignments | `Microsoft.Authorization/roleAssignments` | — | 8 assignments (see below) |
-| Event Grid System Topic + Subscription | `Microsoft.EventGrid` | — | Blob → Function trigger |
-
-### 2.2 Azure RBAC roles required for the *deploying user*
-
-The account running `deploy.ps1` needs these rights on the target **subscription** (or
-at minimum on the resource group, but subscription-level is needed for RG creation):
-
-| Action | Minimum Azure Role | Why |
-|---|---|---|
-| Create / manage the Resource Group | **Contributor** on the subscription | `az group create` |
-| Deploy all ARM/Bicep resources | **Contributor** on the resource group | Creates storage, search, OpenAI, CosmosDB, function app, app insights |
-| Create RBAC role assignments | **User Access Administrator** on the resource group | The Bicep template assigns roles to managed identities |
-| Register the EventGrid resource provider | **Contributor** on the subscription | `az provider register --namespace Microsoft.EventGrid` |
-| Create Event Grid system topic + subscription | **Contributor** on the resource group | Step 6 of deploy script |
-
-**Simplest approach:** Assign the deploying account the built-in **Owner** role on the
-subscription (or resource group if it already exists).  Owner = Contributor + User Access
-Administrator.
+**Simplest approach:** Assign the built-in **Owner** role on the subscription.
+Owner = Contributor + User Access Administrator, which covers all deployment needs.
 
 If the organization uses a more restrictive model, have an admin assign:
 - **Contributor** at subscription scope
 - **User Access Administrator** at subscription scope (or scoped to the new RG after creation)
 
-### 2.3 RBAC roles the deployment creates (between resources)
+> The `pre-flight.ps1` script (Section 3) checks all 54 required actions against your
+> assigned roles and reports exactly which permissions are missing.
 
-These are created automatically by the Bicep template — no manual action is needed,
-but the **User Access Administrator** permission above is required so the template can
-create them.
+### 1.3 What the deployment creates
 
-| # | Principal (From) | → Target Resource | Role Assigned |
-|---|---|---|---|
-| 1 | Function App (SAMI) | Storage Account | Storage Blob Data Contributor |
-| 2 | Function App (SAMI) | Storage Account | Storage Queue Data Contributor |
-| 3 | Function App (SAMI) | Azure OpenAI | Cognitive Services OpenAI User |
-| 4 | Function App (SAMI) | AI Search | Search Index Data Contributor |
-| 5 | Function App (SAMI) | AI Search | Search Service Contributor |
-| 6 | AI Search (SAMI) | Azure OpenAI | Cognitive Services OpenAI User |
-| 7 | AI Search (SAMI) | Storage Account | Storage Blob Data Reader |
-| 8 | Function App (SAMI) | Cosmos DB | Built-in Data Contributor (data plane) |
-
-*(SAMI = System-Assigned Managed Identity)*
+| Resource | Azure Type | Default SKU |
+|---|---|---|
+| Resource Group | `Microsoft.Resources/resourceGroups` | — |
+| Storage Account | `Microsoft.Storage/storageAccounts` | Standard_LRS |
+| Application Insights + Log Analytics | `Microsoft.Insights` / `Microsoft.OperationalInsights` | — |
+| Azure AI Search | `Microsoft.Search/searchServices` | **Standard** |
+| Azure AI Services (OpenAI) | `Microsoft.CognitiveServices/accounts` | S0 |
+| Cosmos DB | `Microsoft.DocumentDB/databaseAccounts` | Serverless |
+| Function App + App Service Plan | `Microsoft.Web/sites` | **Flex Consumption (FC1)** |
+| RBAC Role Assignments (8) | `Microsoft.Authorization/roleAssignments` | — |
+| Event Grid System Topic + Subscription | `Microsoft.EventGrid` | — |
 
 ---
 
-## 3. Clone the Repository
-
-Open PowerShell and navigate to a folder for the code:
+## 2. Clone the Repository
 
 ```powershell
 cd C:\Projects   # or any preferred location
@@ -185,189 +103,72 @@ git clone https://github.com/KidambiOrg/AgenticRetrieval-AI-Search-Web-Crawler.g
 cd AgenticRetrieval-AI-Search-Web-Crawler
 ```
 
-> **Note:** If the repository is **private**, a GitHub account with access is required.
-> Git will prompt for credentials.  If GitHub CLI (`gh`) is installed, authenticate
-> with `gh auth login` first.
+> If the repository is private, a GitHub account with access is required.
 
 ---
 
-## 4. Authenticate to Azure
+## 3. Run the Pre-Flight Check
+
+The `deploy/pre-flight.ps1` script performs a comprehensive set of checks **before** you
+deploy. Run it first to catch issues early — it never creates or modifies any production
+resources.
 
 ```powershell
-az login
-```
-
-This opens a browser window.  Sign in with the account that has the permissions from
-Section 2.
-
-After login, verify the active subscription:
-
-```powershell
-az account show --query "{name:name, id:id, tenantId:tenantId}" -o table
-```
-
-If there are multiple subscriptions, set the correct one:
-
-```powershell
-az account set --subscription "MY-SUBSCRIPTION-NAME-OR-ID"
-```
-
----
-
-## 5. Choose a Region & Check Capacity
-
-This is a **critically important pre-deployment step**.  The solution requires capacity for
-several resource types that can be constrained in popular regions.  Check all of them
-*before* running the deploy script.
-
-### 5.1 Pick candidate regions
-
-Good candidates: **centralus**, **westus2**, **westus3**, **southcentralus**, **eastus2**.
-Avoid regions known to be congested in the subscription.
-
-Set a variable for convenience:
-
-```powershell
-$location = "centralus"                # change to the preferred region
-$rgName   = "my-webcrawler-rg"         # the desired resource group name
-```
-
-### 5.2 Check Azure AI Search capacity (Standard SKU)
-
-AI Search Standard is frequently out of capacity.
-
-```powershell
-# List available Search SKUs in the target region
-az search service list-available-skuids --location $location -o table
-```
-
-If only `free` or `basic` appear, try a different region.  `standard` must be in the list.
-
-We can also run a `--what-if` mode check (the deploy script supports `-WhatIf`):
-
-```powershell
-# Quick what-if check (validates all resources against Azure without creating them)
 cd deploy
-.\deploy.ps1 -ResourceGroup $rgName -Location $location -WhatIf
+.\pre-flight.ps1 -Location centralus
 ```
 
-### 5.3 Check Azure OpenAI / AI Services model availability
+### What the script checks (10 steps)
 
-The solution deploys **text-embedding-3-large** and **gpt-4.1** using GlobalStandard SKU.
+| Step | Check | Details |
+|------|-------|---------|
+| 1/10 | **Tool prerequisites** | Azure CLI version, Bicep CLI, PowerShell version, repo file structure |
+| 2/10 | **Azure login & account** | Active login, subscription state, spending limit, ReadOnly locks |
+| 3/10 | **Deployer permissions** | Resolves all assigned RBAC roles and checks 54 required actions |
+| 4/10 | **Azure Policy** | Detects enforced policies that could block resource creation (location, resource type, tag, network restrictions) |
+| 5/10 | **Resource providers** | Verifies 8 required providers are registered |
+| 6/10 | **AI Search capacity** | Quota check + live capacity probe that detects region infrastructure exhaustion |
+| 7/10 | **AI Services / Foundry** | Model availability (text-embedding-3-large, gpt-4.1), SKU, and TPM quota |
+| 8/10 | **Function App hosting** | Flex Consumption (FC1) region availability |
+| 9/10 | **Cosmos DB** | Region availability and existing serverless account count |
+| 10/10 | **Storage** | Provider registration (name conflicts are unlikely with auto-generated names) |
 
-```powershell
-# List all available OpenAI models in the target region
-az cognitiveservices model list --location $location `
-    --query "[?model.name=='text-embedding-3-large' || model.name=='gpt-4.1'].{model:model.name, version:model.version, skus:model.skus[*].name}" `
-    -o table
+### Pre-flight parameters
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `-Location` | *(required)* | Target Azure region (e.g., `northcentralus`, `southcentralus`) |
+| `-SearchSku` | `standard` | AI Search SKU to check |
+| `-HostingPlanSku` | `FC1` | Function App plan: `FC1`, `Y1`, or `EP1` |
+| `-EmbeddingSkuName` | `GlobalStandard` | Embedding deployment SKU |
+| `-GptSkuName` | `GlobalStandard` | GPT deployment SKU |
+| `-AutoFix` | off | Attempts to auto-remediate failures (install tools, register providers, assign roles, create policy exemptions) |
+
+### Reading the results
+
+The script ends with a summary:
+
+```
+  Total checks : 32
+  Passed       : 32
+  Warnings     : 0
+  Failed       : 0
+
+  Result: READY TO DEPLOY
 ```
 
-Both models must show `GlobalStandard` (or `Standard`) in the skus list.
-If either model is missing, try a different region.
+- **READY TO DEPLOY** — proceed to Section 4.
+- **READY WITH WARNINGS** — review the listed warnings; deployment will likely succeed.
+- **NOT READY** — resolve the listed failures before deploying. Try a different region
+  if capacity checks fail.
 
-Check current quota usage:
-
-```powershell
-# Check Cognitive Services quota/usage in the region
-az cognitiveservices usage list --location $location -o table
-```
-
-Supported SKU names: `GlobalStandard`, `DataZoneStandard`, `Standard`. Use the
-`-EmbeddingSkuName` and `-GptSkuName` deploy script parameters to override if needed.
-
-### 5.4 Check Cosmos DB availability
-
-Cosmos DB serverless accounts can hit capacity limits for zone-redundant provisioning
-in high-demand regions (even when the template specifies `isZoneRedundant: false`).
-
-```powershell
-# Verify the DocumentDB provider is registered
-az provider show --namespace Microsoft.DocumentDB --query "registrationState" -o tsv
-# Should output: Registered
-
-# Check existing Cosmos accounts — each subscription has limits
-az cosmosdb list --query "[].{name:name, location:location}" -o table
-```
-
-> **Tip:** If Cosmos DB fails in one region, `centralus`, `westus2`, or `southcentralus`
-> are good alternatives.
-
-### 5.5 Check Storage Account availability
-
-Storage rarely has capacity issues, but verify the name is available:
-
-```powershell
-# The deploy script names it "st<projectname><4-char-suffix>"
-# Example: stwebcrawlerfs5i
-az storage account check-name --name "stwebcrawlertest" -o table
-```
-
-### 5.6 Check Function App (Flex Consumption) availability
-
-Flex Consumption (FC1) is relatively new and not available in all regions:
-
-```powershell
-# List App Service Plan SKUs available in the region
-az appservice list-locations --sku FC1 -o table
-```
-
-If the region is not in the list, fall back to the Consumption plan (`Y1`) by
-passing `-HostingPlanSku Y1` to the deploy script.
-
-### 5.7 Check Event Grid provider registration
-
-```powershell
-az provider show --namespace Microsoft.EventGrid --query "registrationState" -o tsv
-```
-
-If the result is `NotRegistered`, the deploy script will register it automatically, but
-this requires Contributor on the subscription.
-
-### 5.8 Summary: all-in-one pre-flight check script
-
-Copy and run this block to check everything at once:
-
-```powershell
-$location = "centralus"   # <-- CHANGE THIS to the target region
-
-Write-Host "`n=== Pre-Flight Capacity Check for '$location' ===" -ForegroundColor Cyan
-
-Write-Host "`n[1/6] AI Search SKUs..." -ForegroundColor Yellow
-az search service list-available-skuids --location $location -o table
-
-Write-Host "`n[2/6] OpenAI Models (text-embedding-3-large, gpt-4.1)..." -ForegroundColor Yellow
-az cognitiveservices model list --location $location `
-    --query "[?model.name=='text-embedding-3-large' || model.name=='gpt-4.1'].{model:model.name, version:model.version, format:model.format}" `
-    -o table
-
-Write-Host "`n[3/6] Cognitive Services Usage/Quota..." -ForegroundColor Yellow
-az cognitiveservices usage list --location $location -o table 2>$null
-if ($LASTEXITCODE -ne 0) { Write-Host "       (No usage data or not supported in region)" -ForegroundColor Gray }
-
-Write-Host "`n[4/6] Flex Consumption (FC1) availability..." -ForegroundColor Yellow
-$fc1Regions = az appservice list-locations --sku FC1 -o tsv 2>$null
-if ($fc1Regions -match $location) {
-    Write-Host "       FC1 is AVAILABLE in $location" -ForegroundColor Green
-} else {
-    Write-Host "       FC1 may NOT be available in $location — use -HostingPlanSku Y1 as fallback" -ForegroundColor Red
-}
-
-Write-Host "`n[5/6] EventGrid provider..." -ForegroundColor Yellow
-$egState = az provider show --namespace Microsoft.EventGrid --query "registrationState" -o tsv
-Write-Host "       Microsoft.EventGrid: $egState"
-
-Write-Host "`n[6/6] DocumentDB provider..." -ForegroundColor Yellow
-$dbState = az provider show --namespace Microsoft.DocumentDB --query "registrationState" -o tsv
-Write-Host "       Microsoft.DocumentDB: $dbState"
-
-Write-Host "`n=== Pre-Flight Complete ===" -ForegroundColor Cyan
-```
-
-If any check fails, try a different region and re-run.
+> **Tip:** Good candidate regions: **centralus**, **westus2**, **westus3**,
+> **southcentralus**.  Run the script against several regions to find one with full
+> capacity.
 
 ---
 
-## 6. Run the Deployment
+## 4. Run the Deployment
 
 Navigate to the deploy folder and run:
 
@@ -429,7 +230,7 @@ The suffix ensures resource names stay consistent across redeployments.
 
 ---
 
-## 7. Verify the Deployment
+## 5. Verify the Deployment
 
 After the script completes successfully, it prints the endpoints:
 
@@ -462,7 +263,7 @@ az resource list --resource-group "my-webcrawler-rg" --query "[].{name:name, typ
 
 ---
 
-## 8. Testing After Deployment
+## 6. Testing After Deployment
 
 ### Trigger a domain crawl (PowerShell)
 
@@ -496,13 +297,13 @@ curl -X POST "${FUNC_URL}/api/search?code=${FUNC_KEY}" \
 
 ---
 
-## 9. Troubleshooting / Common Failures
+## 7. Troubleshooting / Common Failures
 
 ### "Region 'X' is currently out of resources" (AI Search)
 
 **Cause:** AI Search Standard SKU capacity exhausted in the region.
-**Fix:** Pick a different region.  Run the capacity check from Section 5.2 against
-other regions until one with `standard` is found.
+**Fix:** Pick a different region.  Run `pre-flight.ps1` against other regions until
+one shows READY TO DEPLOY.
 
 ### "High demand in region for zonal redundant accounts" (Cosmos DB)
 
@@ -591,7 +392,7 @@ If the `blobs_extension` system key is not available after deployment:
 
 ---
 
-## 10. Clear Data (Without Destroying Infrastructure)
+## 8. Clear Data (Without Destroying Infrastructure)
 
 To delete all crawl data **without destroying infrastructure** (blobs, queues, search
 index, knowledge base, and Cosmos DB pipeline logs), use the `clear-data.ps1` script:
@@ -644,7 +445,7 @@ cd ..\deploy
 
 ---
 
-## 11. Tear Down
+## 9. Tear Down
 
 When finished, delete the resource group to remove all resources and stop billing:
 
@@ -679,10 +480,11 @@ az cognitiveservices account purge --name "oai-webcrawler-XXXX" --location "cent
 
 ---
 
-## 12. Infrastructure Files
+## 10. Infrastructure Files
 
 ```text
 deploy/
+├── pre-flight.ps1                # Pre-deployment checks (capacity, permissions, policy)
 ├── deploy.ps1                    # One-command deploy script
 ├── teardown.ps1                  # One-command teardown script
 └── infra/
