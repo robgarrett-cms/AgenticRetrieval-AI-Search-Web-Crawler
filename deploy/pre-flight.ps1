@@ -719,6 +719,25 @@ if (-not $allPolicyAssignments) {
             $policyType = $defEntry.Type
             $isBlocking = $false
 
+            # Resolve the actual policy effect (Deny, Audit, etc.)
+            $policyEffect = $null
+            $policyDefDetail = Invoke-AzCli "policy definition show --name '$($defEntry.Guid)' --query ""{effect:policyRule.then.effect}"""
+            if ($policyDefDetail -and $policyDefDetail.effect) {
+                $policyEffect = $policyDefDetail.effect
+                # Effect can be a parameter reference like "[parameters('effect')]"
+                if ($policyEffect -match '\[parameters\(') {
+                    $effectParamName = ($policyEffect -replace ".*parameters\('" -replace "'\).*")
+                    # Check assignment-level parameter override first
+                    if ($pa.parameters -and $pa.parameters.$effectParamName) {
+                        $policyEffect = $pa.parameters.$effectParamName.value
+                    } else {
+                        # Fall back to definition default
+                        $defParams = Invoke-AzCli "policy definition show --name '$($defEntry.Guid)' --query ""parameters.$effectParamName.defaultValue"""
+                        if ($defParams) { $policyEffect = $defParams }
+                    }
+                }
+            }
+
         switch ($policyType) {
             'AllowedLocations' {
                 $allowedLocs = @()
@@ -819,9 +838,16 @@ if (-not $allPolicyAssignments) {
                     $tagName = $pa.parameters.tagName.value
                 }
                 $scope = if ($policyType -eq 'RequireTagOnRG') { 'resource groups' } else { 'resources' }
-                Write-Warn "Tag requirement policy on $($scope): '$tagName' required"
-                Write-Info "Policy: $displayName"
-                Write-Info "deploy.ps1 does not apply tags - deployment may be blocked"
+                $effectLabel = if ($policyEffect) { $policyEffect } else { 'Unknown' }
+                if ($policyEffect -ieq 'Deny') {
+                    Write-Fail "Tag requirement on $($scope): '$tagName' required (effect: Deny)"
+                    Write-Info "Policy: $displayName"
+                    Write-Info "deploy.ps1 does not apply tags - deployment WILL be blocked"
+                } else {
+                    Write-Warn "Tag requirement on $($scope): '$tagName' required (effect: $effectLabel)"
+                    Write-Info "Policy: $displayName"
+                    Write-Info "deploy.ps1 does not apply tags - resources will be non-compliant"
+                }
                 Write-Info "Consider applying tags manually after RG creation, or modify deploy.ps1"
                 $policyIssues++
                 $isBlocking = $true
@@ -836,16 +862,29 @@ if (-not $allPolicyAssignments) {
                     'AppService*'    { 'App Service' }
                     default          { 'PaaS service' }
                 }
-                Write-Warn "$svcLabel public network access policy: $displayName"
-                Write-Info "This solution does not use private networking"
-                Write-Info "$svcLabel resources are created with public network access enabled"
+                $effectLabel = if ($policyEffect) { $policyEffect } else { 'Unknown' }
+                if ($policyEffect -ieq 'Deny') {
+                    Write-Fail "$svcLabel public network access: DENIED by policy ($displayName)"
+                    Write-Info "This solution creates $svcLabel resources with public network access enabled"
+                    Write-Info "Deployment will fail unless the policy is exempted or private networking is configured"
+                } else {
+                    Write-Warn "$svcLabel public network access policy ($effectLabel): $displayName"
+                    Write-Info "Effect is $effectLabel (not Deny) - deployment will proceed but may be flagged as non-compliant"
+                }
                 $policyIssues++
                 $isBlocking = $true
             }
             { $_ -match 'NetworkRestriction|PrivateLink' } {
-                Write-Warn "Network restriction policy detected: $displayName"
-                Write-Info "Policy may require private endpoints or VNet service endpoints"
-                Write-Info "deploy.ps1 creates resources with default (public) network settings"
+                $effectLabel = if ($policyEffect) { $policyEffect } else { 'Unknown' }
+                if ($policyEffect -ieq 'Deny') {
+                    Write-Fail "Network restriction policy DENIES deployment: $displayName"
+                    Write-Info "Policy requires private endpoints or VNet service endpoints"
+                    Write-Info "deploy.ps1 creates resources with default (public) network settings - deployment will fail"
+                } else {
+                    Write-Warn "Network restriction policy ($effectLabel): $displayName"
+                    Write-Info "Effect is $effectLabel (not Deny) - deployment will proceed but resources will be non-compliant"
+                    Write-Info "deploy.ps1 creates resources with default (public) network settings"
+                }
                 $policyIssues++
                 $isBlocking = $true
             }
