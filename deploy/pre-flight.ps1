@@ -81,6 +81,7 @@ function Write-Fix   { param([string]$Msg) $script:fixCount++; Write-Host "     
 $script:fixCount = 0
 $script:manualFixItems = [System.Collections.Generic.List[string]]::new()
 $script:hasReadOnlyLock = $false
+$script:policyBlocksRegion = $false
 
 function Invoke-AzCli {
     <#
@@ -734,6 +735,7 @@ if (-not $allPolicyAssignments) {
                         Write-Info "Allowed: $($allowedLocs -join ', ')"
                         $policyIssues++
                         $isBlocking = $true
+                        $script:policyBlocksRegion = $true
                     }
                 }
             }
@@ -753,6 +755,7 @@ if (-not $allPolicyAssignments) {
                         Write-Info "Allowed: $($allowedLocs -join ', ')"
                         $policyIssues++
                         $isBlocking = $true
+                        $script:policyBlocksRegion = $true
                     }
                 }
             }
@@ -955,6 +958,11 @@ foreach ($ns in $requiredProviders) {
 # [6/10] AI Search Capacity
 # =========================================================================
 Write-Step "[6/10] AI Search Capacity ($SearchSku SKU)"
+
+if ($script:policyBlocksRegion) {
+    Write-Warn "Skipping capacity checks (steps 6-10) - Azure Policy blocks deployment in $Location"
+    Write-Info "Resolve the Allowed Locations policy issue first, or choose a permitted region"
+} else {
 
 $searchUsage = Invoke-AzCli "search usage list --location $Location"
 if (-not $searchUsage) {
@@ -1229,6 +1237,8 @@ Write-Step "[10/10] Storage Account"
 
 Write-Pass "Storage provider check included in step 5"
 Write-Info "Storage accounts use auto-generated names (st<project><suffix>) - name conflicts are unlikely"
+
+} # end if (-not $script:policyBlocksRegion)
 
 # =========================================================================
 # SUMMARY
