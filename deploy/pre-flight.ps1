@@ -265,7 +265,6 @@ try {
 }
 
 # --- Repo file structure ---
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..') -ErrorAction SilentlyContinue
 $requiredFiles = @(
     @{ Path = 'infra/main.bicep';   Desc = 'Bicep template (infrastructure)' },
     @{ Path = '../function_app.py'; Desc = 'Function App entry point' },
