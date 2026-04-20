@@ -57,6 +57,11 @@ param(
     [switch]$WhatIf
 )
 $ErrorActionPreference = 'Stop'
+# PowerShell 7.4+ defaults $PSNativeCommandUseErrorActionPreference to $true, which turns any
+# stderr output from native commands (e.g. az CLI's harmless 32-bit-Python UserWarning) into
+# a terminating error. We explicitly check $LASTEXITCODE after the az calls that matter, so
+# disable this behavior to avoid spurious aborts from benign stderr noise.
+$PSNativeCommandUseErrorActionPreference = $false
 $bicepFile = Join-Path $PSScriptRoot 'infra/main.bicep'
 
 # Generate suffix if not provided
