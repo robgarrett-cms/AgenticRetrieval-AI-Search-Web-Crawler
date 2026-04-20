@@ -56,11 +56,14 @@ param(
     [string]$Suffix = '',
     [switch]$WhatIf
 )
-$ErrorActionPreference = 'Stop'
-# PowerShell 7.4+ defaults $PSNativeCommandUseErrorActionPreference to $true, which turns any
-# stderr output from native commands (e.g. az CLI's harmless 32-bit-Python UserWarning) into
-# a terminating error. We explicitly check $LASTEXITCODE after the az calls that matter, so
-# disable this behavior to avoid spurious aborts from benign stderr noise.
+# NOTE: We deliberately use 'Continue' (not 'Stop') for ErrorActionPreference.
+# Windows PowerShell 5.1 wraps ANY stderr output from native commands as a RemoteException
+# and terminates when EAP=Stop -- even for harmless warnings like az CLI's 32-bit-Python
+# UserWarning. Critical az calls in this script explicitly check $LASTEXITCODE and throw
+# on real failures, so we don't need EAP=Stop to catch native command errors.
+$ErrorActionPreference = 'Continue'
+# PowerShell 7.4+ equivalent: don't auto-terminate on native command non-zero exits either;
+# we rely on explicit $LASTEXITCODE checks.
 $PSNativeCommandUseErrorActionPreference = $false
 $bicepFile = Join-Path $PSScriptRoot 'infra/main.bicep'
 
