@@ -463,11 +463,13 @@ if ($skipEventGrid) {
         --location $Location `
         --topic-type Microsoft.Storage.StorageAccounts `
         --source $storageResourceId `
-        --output none 2>$null
+        --output none
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create Event Grid system topic '$systemTopicName' (az exit code $LASTEXITCODE). See error output above."
+    }
 
     Write-Host "       Creating subscription: markdown-output -> MarkdownToSearchIndex" -ForegroundColor Gray
     $mdOutputEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"
-    $ErrorActionPreference = 'Stop'
     az eventgrid system-topic event-subscription create `
         --name "markdown-output-sub" `
         --system-topic-name $systemTopicName `
@@ -475,11 +477,12 @@ if ($skipEventGrid) {
         --endpoint $mdOutputEndpoint `
         --endpoint-type WebHook `
         --included-event-types Microsoft.Storage.BlobCreated `
-        --subject-begins-with "/blobServices/default/containers/markdown-output/" `
-        #--output none 2>$null
+        --subject-begins-with "/blobServices/default/containers/markdown-output/"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create Event Grid subscription 'markdown-output-sub' (az exit code $LASTEXITCODE). See error output above."
+    }
 
     Write-Host "       + 1 Event Grid subscription created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
-    $ErrorActionPreference = 'Stop'
 }
 
 # --- Summary ---
