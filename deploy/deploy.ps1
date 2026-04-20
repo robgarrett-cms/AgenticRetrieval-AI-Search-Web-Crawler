@@ -136,12 +136,18 @@ $skipEventGrid = $false
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host "[1/6] Resource Group" -ForegroundColor Yellow
 az group create --name $ResourceGroup --location $Location --output none
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to create resource group '$ResourceGroup' (az exit code $LASTEXITCODE). See error output above."
+}
 Write-Host "       + $ResourceGroup created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
 
 # --- Step 2: Event Grid Provider ---
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host "[2/6] Event Grid Provider Registration" -ForegroundColor Yellow
-az provider register --namespace Microsoft.EventGrid --wait 2>$null
+az provider register --namespace Microsoft.EventGrid --wait
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to register Microsoft.EventGrid provider (az exit code $LASTEXITCODE). See error output above."
+}
 Write-Host "       + Microsoft.EventGrid registered ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
 
 # --- Step 3: Bicep Infrastructure (with live per-resource logging) ---
@@ -453,15 +459,36 @@ if ($skipEventGrid) {
     # Warm up the Function App before creating subscriptions
     # Flex Consumption apps scale to zero; Event Grid webhook validation fails if app is cold
     Write-Host "       Warming up Function App..." -ForegroundColor Gray
-    $funcKey = az functionapp keys list --name $funcAppName --resource-group $ResourceGroup --query "functionKeys.default" -o tsv 2>$null
-    try {
-        Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net/api/search?code=$funcKey" `
-            -Method POST -Body '{"question":"warmup"}' -ContentType "application/json" `
-            -TimeoutSec 60 -UseBasicParsing -ErrorAction SilentlyContinue | Out-Null
-    } catch {}
-    Write-Host "       Function App is warm." -ForegroundColor Gray
+    $warmupEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"
+    $warmupReady = $false
+    for ($i = 1; $i -le 12; $i++) {
+        try {
+            $resp = Invoke-WebRequest -Uri $warmupEndpoint -Method POST -Body '{}' -ContentType "application/json" `
+                -TimeoutSec 30 -UseBasicParsing -ErrorAction Stop
+            Write-Host "       Function App is warm (HTTP $($resp.StatusCode))." -ForegroundColor Gray
+            $warmupReady = $true
+            break
+        } catch {
+            $status = $null
+            if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+            if ($status) {
+                # Any HTTP response (even 4xx) means the app is awake
+                Write-Host "       Function App is warm (HTTP $status)." -ForegroundColor Gray
+                $warmupReady = $true
+                break
+            }
+            Write-Host "       Waiting for Function App to respond... attempt $i/12" -ForegroundColor Gray
+            Start-Sleep -Seconds 10
+        }
+    }
+    if (-not $warmupReady) {
+        Write-Warning "       Function App did not respond after 2 min. Subscription creation may fail."
+    }
 
     $storageResourceId = az storage account show --name $storageAccountName --resource-group $ResourceGroup --query id --output tsv
+    if ($LASTEXITCODE -ne 0 -or -not $storageResourceId) {
+        throw "Failed to retrieve storage account resource ID for '$storageAccountName' (az exit code $LASTEXITCODE). See error output above."
+    }
     $systemTopicName = "evgt-$ProjectName"
 
     Write-Host "       Creating system topic: $systemTopicName" -ForegroundColor Gray
@@ -478,16 +505,27 @@ if ($skipEventGrid) {
 
     Write-Host "       Creating subscription: markdown-output -> MarkdownToSearchIndex" -ForegroundColor Gray
     $mdOutputEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"
-    az eventgrid system-topic event-subscription create `
-        --name "markdown-output-sub" `
-        --system-topic-name $systemTopicName `
-        --resource-group $ResourceGroup `
-        --endpoint $mdOutputEndpoint `
-        --endpoint-type WebHook `
-        --included-event-types Microsoft.Storage.BlobCreated `
-        --subject-begins-with "/blobServices/default/containers/markdown-output/"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to create Event Grid subscription 'markdown-output-sub' (az exit code $LASTEXITCODE). See error output above."
+    $subCreated = $false
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        az eventgrid system-topic event-subscription create `
+            --name "markdown-output-sub" `
+            --system-topic-name $systemTopicName `
+            --resource-group $ResourceGroup `
+            --endpoint $mdOutputEndpoint `
+            --endpoint-type WebHook `
+            --included-event-types Microsoft.Storage.BlobCreated `
+            --subject-begins-with "/blobServices/default/containers/markdown-output/"
+        if ($LASTEXITCODE -eq 0) {
+            $subCreated = $true
+            break
+        }
+        if ($attempt -lt 3) {
+            Write-Host "       Webhook validation failed (attempt $attempt/3). Retrying in 30s..." -ForegroundColor Yellow
+            Start-Sleep -Seconds 30
+        }
+    }
+    if (-not $subCreated) {
+        throw "Failed to create Event Grid subscription 'markdown-output-sub' after 3 attempts. The Function App may not be responding to webhook validation. Re-run deploy.ps1 with -Suffix to retry."
     }
 
     Write-Host "       + 1 Event Grid subscription created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
