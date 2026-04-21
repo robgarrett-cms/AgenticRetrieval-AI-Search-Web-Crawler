@@ -68,9 +68,15 @@ $PSNativeCommandUseErrorActionPreference = $false
 $bicepFile = Join-Path $PSScriptRoot 'infra/main.bicep'
 
 # Generate suffix if not provided
+# When caller supplies -Suffix we're re-applying over existing resources, so we can
+# skip most of the "wait for ARM/Function App to come online" sleeps.
+$isRedeploy = -not [string]::IsNullOrEmpty($Suffix)
 if (-not $Suffix) {
     $Suffix = -join ((48..57) + (97..122) | Get-Random -Count 4 | ForEach-Object { [char]$_ })
     Write-Host "  Generated suffix: $Suffix (pass -Suffix $Suffix to redeploy to same resources)" -ForegroundColor Magenta
+}
+if ($isRedeploy) {
+    Write-Host "  Redeploy mode  : -Suffix supplied; skipping startup/warmup waits where safe" -ForegroundColor Magenta
 }
 
 Write-Host ""
@@ -132,6 +138,9 @@ if ($WhatIf) {
 $totalSw = [System.Diagnostics.Stopwatch]::StartNew()
 $skipEventGrid = $false
 
+# Fetch subscription ID once -- reused in Steps 4 and 6.
+$subId = az account show --query id --output tsv
+
 # --- Step 1: Resource Group ---
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host "[1/6] Resource Group" -ForegroundColor Yellow
@@ -152,7 +161,7 @@ Write-Host "       + Microsoft.EventGrid registered ($($sw.Elapsed.ToString('mm\
 
 # --- Step 3: Bicep Infrastructure (with live per-resource logging) ---
 Write-Host "[3/6] Infrastructure (Bicep)" -ForegroundColor Yellow
-Write-Host "       Deploying 6 modules. This may take 5-10 minutes..." -ForegroundColor Gray
+Write-Host "       Deploying 6 modules. This may take up to 20 minutes..." -ForegroundColor Gray
 Write-Host ""
 
 $deploymentName = "main-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
@@ -182,7 +191,13 @@ $deployJob = Start-Job -ScriptBlock {
 # Poll deployment operations for live per-resource status
 $seen = @{}
 $deployRunning = $true
-Start-Sleep -Seconds 20  # Give ARM time to register the deployment
+# Give ARM time to register the deployment. On a redeploy the deployment resource
+# registers almost immediately, so we can drop this to a very short delay.
+if ($isRedeploy) {
+    Start-Sleep -Seconds 3
+} else {
+    Start-Sleep -Seconds 10
+}
 
 while ($deployRunning) {
     # Check if job finished
@@ -198,7 +213,7 @@ while ($deployRunning) {
             --query "[?properties.targetResource.resourceName != null].{resource:properties.targetResource.resourceName, type:properties.targetResource.resourceType, status:properties.provisioningState, duration:properties.duration}" `
             --output json 2>$null
         if ($LASTEXITCODE -eq 0 -and $opsJson) {
-            $ops = $opsJson | ConvertFrom-Json
+            $ops = $opsJson | Out-String | ConvertFrom-Json
         } else {
             $ops = $null
         }
@@ -310,28 +325,32 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host ""
 Write-Host "[4/6] Application Code" -ForegroundColor Yellow
 
-# Wait for Function App to be ready (new Consumption apps need time to start)
-Write-Host "       Waiting for Function App to be ready..." -ForegroundColor Gray
-$readyWait = 0
-while ($readyWait -lt 60) {
-    try {
-        $status = az functionapp show --name $funcAppName --resource-group $ResourceGroup --query "state" --output tsv 2>$null
-        if ($status -eq 'Running') {
-            # Also check HTTP reachability (ARM may say Running but app returns 503)
-            try {
-                $resp = Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net" -Method HEAD -TimeoutSec 10 -UseBasicParsing -ErrorAction SilentlyContinue
-                if ($resp.StatusCode -lt 500) { break }
-            } catch {
-                $webErr = $_.Exception.Response.StatusCode.value__
-                if ($webErr -and $webErr -lt 500) { break }
+# Wait for Function App to be ready (new Flex Consumption apps need time to start).
+# On redeploy the app already exists and is Running, so one quick probe is enough.
+if ($isRedeploy) {
+    Write-Host "       Redeploy: skipping Function App readiness wait (app already exists)." -ForegroundColor Gray
+} else {
+    Write-Host "       Waiting for Function App to be ready..." -ForegroundColor Gray
+    # az functionapp show --query "state" returns null for Flex Consumption (FC1) apps.
+    # Use the ARM REST API directly which reliably returns "Running".
+    $siteUrl = "https://management.azure.com/subscriptions/${subId}/resourceGroups/${ResourceGroup}/providers/Microsoft.Web/sites/${funcAppName}?api-version=2024-04-01"
+    $readyWait = 0
+    while ($readyWait -lt 120) {
+        try {
+            $siteJson = az rest --method GET --url $siteUrl --output json 2>$null
+            if ($siteJson) {
+                $status = ($siteJson | Out-String | ConvertFrom-Json).properties.state
+                if ($status -eq 'Running') {
+                    Write-Host "       Function App state is Running ($($readyWait)s)." -ForegroundColor Gray
+                    break
+                }
             }
-        }
-    } catch {}
-    Start-Sleep -Seconds 10
-    $readyWait += 10
-    Write-Host "       Waiting... $($readyWait)/120 s" -ForegroundColor Gray
+        } catch {}
+        Start-Sleep -Seconds 10
+        $readyWait += 10
+        Write-Host "       Waiting... $($readyWait)/120 s" -ForegroundColor Gray
+    }
 }
-Write-Host "       Function App is responding." -ForegroundColor Gray
 
 Write-Host "       Publishing via zip deploy (remote build)..." -ForegroundColor Gray
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
@@ -354,7 +373,6 @@ $filesToInclude = $allFiles | Where-Object {
     $relativePath = $_.FullName.Substring($repoRoot.Path.Length + 1)
     $excluded = $false
     foreach ($pattern in $ignorePatterns) {
-        # Match start of relative path or filename
         if ($relativePath -like "$pattern*" -or $relativePath -like "*\$pattern*" -or $_.Name -eq $pattern) {
             $excluded = $true
             break
@@ -364,7 +382,6 @@ $filesToInclude = $allFiles | Where-Object {
 }
 
 # Build the zip preserving directory structure
-# Compress-Archive with file list doesn't preserve paths, so use .NET ZipFile
 Add-Type -Assembly 'System.IO.Compression.FileSystem'
 $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
 foreach ($file in $filesToInclude) {
@@ -409,9 +426,12 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host ""
 Write-Host "[5/6] Waiting for Functions to Load" -ForegroundColor Yellow
 
-# Wait for functions to appear in the function list
+# Wait for functions to appear in the function list.
+# On redeploy, functions re-register quickly; use shorter ceiling/cadence.
+$funcMaxWait = if ($isRedeploy) { 60 } else { 180 }
+$funcInterval = if ($isRedeploy) { 5 } else { 10 }
 $funcWait = 0
-while ($funcWait -lt 180) {
+while ($funcWait -lt $funcMaxWait) {
     $funcList = az functionapp function list --name $funcAppName --resource-group $ResourceGroup --query "[].name" -o tsv 2>$null
     if ($funcList) {
         $funcCount = ($funcList -split "`n" | Where-Object {$_}).Count
@@ -420,9 +440,9 @@ while ($funcWait -lt 180) {
             break
         }
     }
-    Start-Sleep -Seconds 10
-    $funcWait += 10
-    Write-Host "       Waiting for functions to load... $($funcWait)/180 s" -ForegroundColor Gray
+    Start-Sleep -Seconds $funcInterval
+    $funcWait += $funcInterval
+    Write-Host "       Waiting for functions to load... $($funcWait)/$($funcMaxWait) s" -ForegroundColor Gray
 }
 
 # Now get the blob extension key
@@ -442,7 +462,7 @@ while ($waited -lt $maxWait) {
 }
 if (-not $blobKey -or $blobKey -eq 'null') {
     Write-Warning "       Could not retrieve blob extension key after ${maxWait}s."
-    Write-Warning "       Event Grid subscriptions skipped. Re-run deploy.ps1 to retry."
+    Write-Warning "       Event Grid subscriptions skipped. Re-run deploy.ps1 with -Suffix to retry."
     $skipEventGrid = $true
 } else {
     Write-Host "       + System keys available ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
@@ -456,14 +476,21 @@ Write-Host "[6/6] Event Grid Subscriptions" -ForegroundColor Yellow
 if ($skipEventGrid) {
     Write-Host "       - Skipped (no blob extension key)" -ForegroundColor Yellow
 } else {
-    # Warm up the Function App before creating subscriptions
-    # Flex Consumption apps scale to zero; Event Grid webhook validation fails if app is cold
-    Write-Host "       Warming up Function App..." -ForegroundColor Gray
+    # Warm up the Function App with a real EG-style validation handshake.
+    # Flex Consumption apps scale to zero; sending a proper SubscriptionValidation
+    # payload forces the blob extension handler to initialize (unlike a plain POST
+    # with '{}' which only gets a 400 from the front-end without waking the worker).
+    Write-Host "       Warming up Function App (EG handshake probe)..." -ForegroundColor Gray
     $warmupEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"
+    $warmupBody = '[{"id":"warmup","topic":"warmup","subject":"","data":{"validationCode":"warmup-ping"},"eventType":"Microsoft.EventGrid.SubscriptionValidationEvent","eventTime":"2026-01-01T00:00:00Z","dataVersion":"2"}]'
+    $warmupHeaders = @{ 'aeg-event-type' = 'SubscriptionValidation' }
+    $warmupAttempts = if ($isRedeploy) { 3 } else { 12 }
+    $warmupInterval = if ($isRedeploy) { 5 } else { 10 }
     $warmupReady = $false
-    for ($i = 1; $i -le 12; $i++) {
+    for ($i = 1; $i -le $warmupAttempts; $i++) {
         try {
-            $resp = Invoke-WebRequest -Uri $warmupEndpoint -Method POST -Body '{}' -ContentType "application/json" `
+            $resp = Invoke-WebRequest -Uri $warmupEndpoint -Method POST -Body $warmupBody `
+                -ContentType 'application/json' -Headers $warmupHeaders `
                 -TimeoutSec 30 -UseBasicParsing -ErrorAction Stop
             Write-Host "       Function App is warm (HTTP $($resp.StatusCode))." -ForegroundColor Gray
             $warmupReady = $true
@@ -472,63 +499,161 @@ if ($skipEventGrid) {
             $status = $null
             if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
             if ($status) {
-                # Any HTTP response (even 4xx) means the app is awake
                 Write-Host "       Function App is warm (HTTP $status)." -ForegroundColor Gray
                 $warmupReady = $true
                 break
             }
-            Write-Host "       Waiting for Function App to respond... attempt $i/12" -ForegroundColor Gray
-            Start-Sleep -Seconds 10
+            Write-Host "       Waiting for Function App to respond... attempt $i/$warmupAttempts" -ForegroundColor Gray
+            Start-Sleep -Seconds $warmupInterval
         }
     }
     if (-not $warmupReady) {
-        Write-Warning "       Function App did not respond after 2 min. Subscription creation may fail."
+        Write-Warning "       Function App did not respond. Subscription creation may fail."
     }
 
-    $storageResourceId = az storage account show --name $storageAccountName --resource-group $ResourceGroup --query id --output tsv
-    if ($LASTEXITCODE -ne 0 -or -not $storageResourceId) {
-        throw "Failed to retrieve storage account resource ID for '$storageAccountName' (az exit code $LASTEXITCODE). See error output above."
-    }
+    # --- System Topic ---
+    # Construct resource ID directly -- deterministic format, avoids a network round-trip.
+    $storageResourceId = "/subscriptions/$subId/resourceGroups/$ResourceGroup/providers/Microsoft.Storage/storageAccounts/$storageAccountName"
     $systemTopicName = "evgt-$ProjectName"
+    $subscriptionId = $subId
 
     Write-Host "       Creating system topic: $systemTopicName" -ForegroundColor Gray
-    az eventgrid system-topic create `
-        --name $systemTopicName `
-        --resource-group $ResourceGroup `
-        --location $Location `
-        --topic-type Microsoft.Storage.StorageAccounts `
-        --source $storageResourceId `
-        --output none
+    # Use az rest PUT for idempotent create-or-update with explicit error handling
+    $topicBody = @{
+        location = $Location
+        properties = @{
+            source = $storageResourceId
+            topicType = 'Microsoft.Storage.StorageAccounts'
+        }
+    } | ConvertTo-Json -Depth 5 -Compress
+    # Write JSON to temp file to avoid Windows PowerShell double-quote stripping on native commands.
+    # Use WriteAllText (UTF-8 no BOM) -- Set-Content -Encoding utf8 adds a BOM in PS 5.1 which
+    # corrupts the JSON payload.
+    $topicBodyFile = [System.IO.Path]::GetTempFileName()
+    [System.IO.File]::WriteAllText($topicBodyFile, $topicBody)
+    $topicUrl = "https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${ResourceGroup}/providers/Microsoft.EventGrid/systemTopics/${systemTopicName}?api-version=2024-06-01-preview"
+    $topicResult = az rest --method PUT --url $topicUrl --body "@$topicBodyFile" --headers "Content-Type=application/json" --output json 2>&1
+    Remove-Item $topicBodyFile -ErrorAction SilentlyContinue
     if ($LASTEXITCODE -ne 0) {
-        throw "Failed to create Event Grid system topic '$systemTopicName' (az exit code $LASTEXITCODE). See error output above."
+        Write-Host "       System topic creation output:" -ForegroundColor Red
+        $topicResult | ForEach-Object { Write-Host "         $_" -ForegroundColor Red }
+        throw "Failed to create Event Grid system topic '$systemTopicName'."
     }
+    $topicJson = $topicResult | Out-String | ConvertFrom-Json -ErrorAction SilentlyContinue
+    $topicState = $topicJson.properties.provisioningState
+    Write-Host "       + System topic '$systemTopicName' ($topicState)" -ForegroundColor Green
 
+    # --- Event Subscription ---
+    # Use ARM REST API directly (az rest PUT) instead of 'az eventgrid' CLI.
+    # The CLI does synchronous webhook validation with a short timeout that
+    # consistently fails on Flex Consumption blob extension webhooks ("response
+    # code Unknown"). The ARM PUT API creates the subscription and handles
+    # validation asynchronously — if the first attempt fails, EG retries
+    # validation for up to 10 minutes before expiring the subscription.
     Write-Host "       Creating subscription: markdown-output -> MarkdownToSearchIndex" -ForegroundColor Gray
     $mdOutputEndpoint = "https://${funcAppName}.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.MarkdownToSearchIndex&code=${blobKey}"
+    $subName = 'markdown-output-sub'
+    $subBody = @{
+        properties = @{
+            destination = @{
+                endpointType = 'WebHook'
+                properties = @{
+                    endpointUrl = $mdOutputEndpoint
+                }
+            }
+            filter = @{
+                includedEventTypes = @('Microsoft.Storage.BlobCreated')
+                subjectBeginsWith = '/blobServices/default/containers/markdown-output/'
+            }
+        }
+    } | ConvertTo-Json -Depth 6 -Compress
+    # Write JSON to temp file to avoid Windows PowerShell double-quote stripping on native commands.
+    # Use WriteAllText (UTF-8 no BOM) -- Set-Content -Encoding utf8 adds a BOM in PS 5.1 which
+    # corrupts the JSON payload.
+    $subBodyFile = [System.IO.Path]::GetTempFileName()
+    [System.IO.File]::WriteAllText($subBodyFile, $subBody)
+    $subUrl = "https://management.azure.com/subscriptions/${subscriptionId}/resourceGroups/${ResourceGroup}/providers/Microsoft.EventGrid/systemTopics/${systemTopicName}/eventSubscriptions/${subName}?api-version=2024-06-01-preview"
+
     $subCreated = $false
     for ($attempt = 1; $attempt -le 3; $attempt++) {
-        az eventgrid system-topic event-subscription create `
-            --name "markdown-output-sub" `
-            --system-topic-name $systemTopicName `
-            --resource-group $ResourceGroup `
-            --endpoint $mdOutputEndpoint `
-            --endpoint-type WebHook `
-            --included-event-types Microsoft.Storage.BlobCreated `
-            --subject-begins-with "/blobServices/default/containers/markdown-output/"
-        if ($LASTEXITCODE -eq 0) {
-            $subCreated = $true
-            break
+        Write-Host "       ARM PUT attempt $attempt/3..." -ForegroundColor Gray
+        $subResult = az rest --method PUT --url $subUrl --body "@$subBodyFile" --headers "Content-Type=application/json" --output json 2>&1
+        $subExitCode = $LASTEXITCODE
+        $subJson = $null
+        if ($subExitCode -eq 0) {
+            $subJson = $subResult | Out-String | ConvertFrom-Json -ErrorAction SilentlyContinue
         }
+
+        if ($subJson -and $subJson.properties) {
+            $subState = $subJson.properties.provisioningState
+            Write-Host "       Subscription state: $subState" -ForegroundColor Gray
+
+            if ($subState -eq 'Succeeded') {
+                $subCreated = $true
+                break
+            }
+            # 'Creating' = ARM accepted the PUT and is validating the webhook async.
+            # Poll until it transitions to Succeeded (or fails).
+            if ($subState -eq 'Creating' -or $subState -eq 'Updating') {
+                Write-Host "       Subscription provisioning (EG is validating webhook async)..." -ForegroundColor Gray
+                $pollMax = 180
+                $pollWait = 0
+                while ($pollWait -lt $pollMax) {
+                    Start-Sleep -Seconds 10
+                    $pollWait += 10
+                    $pollResult = az rest --method GET --url $subUrl --output json 2>$null
+                    if ($LASTEXITCODE -eq 0 -and $pollResult) {
+                        $pollJson = $pollResult | Out-String | ConvertFrom-Json -ErrorAction SilentlyContinue
+                        if ($pollJson -and $pollJson.properties) {
+                            $pollState = $pollJson.properties.provisioningState
+                            if ($pollState -eq 'Succeeded') {
+                                Write-Host "       + Subscription validated and active" -ForegroundColor Green
+                                $subCreated = $true
+                                break
+                            } elseif ($pollState -eq 'Failed' -or $pollState -eq 'Canceled') {
+                                Write-Host "       Subscription validation $pollState" -ForegroundColor Yellow
+                                break
+                            } else {
+                                Write-Host "       Polling... $pollState ($($pollWait)/$($pollMax) s)" -ForegroundColor Gray
+                            }
+                        }
+                    }
+                }
+                if ($subCreated) { break }
+            }
+        } else {
+            # PUT returned an error — show it
+            Write-Host "       ARM PUT failed (exit $subExitCode):" -ForegroundColor Yellow
+            $subResult | ForEach-Object { Write-Host "         $_" -ForegroundColor Yellow }
+        }
+
         if ($attempt -lt 3) {
-            Write-Host "       Webhook validation failed (attempt $attempt/3). Retrying in 30s..." -ForegroundColor Yellow
+            Write-Host "       Retrying in 30s..." -ForegroundColor Yellow
             Start-Sleep -Seconds 30
+            # Re-warm the function before retry
+            try {
+                Invoke-WebRequest -Uri $warmupEndpoint -Method POST -Body $warmupBody `
+                    -ContentType 'application/json' -Headers $warmupHeaders `
+                    -TimeoutSec 30 -UseBasicParsing -ErrorAction SilentlyContinue | Out-Null
+            } catch {}
         }
-    }
-    if (-not $subCreated) {
-        throw "Failed to create Event Grid subscription 'markdown-output-sub' after 3 attempts. The Function App may not be responding to webhook validation. Re-run deploy.ps1 with -Suffix to retry."
     }
 
-    Write-Host "       + 1 Event Grid subscription created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+    Remove-Item $subBodyFile -ErrorAction SilentlyContinue
+
+    if (-not $subCreated) {
+        Write-Host ""
+        Write-Warning "       Event Grid subscription could not be validated after 3 attempts."
+        Write-Warning "       This is a known issue with Flex Consumption apps and EG webhook validation."
+        Write-Warning "       The subscription may still be provisioning asynchronously."
+        Write-Host ""
+        Write-Host "       To check status:" -ForegroundColor Gray
+        Write-Host "         az eventgrid system-topic event-subscription list --system-topic-name $systemTopicName -g $ResourceGroup -o table" -ForegroundColor Gray
+        Write-Host "       To retry:" -ForegroundColor Gray
+        Write-Host "         .\deploy.ps1 -ResourceGroup $ResourceGroup -Location $Location -Suffix $Suffix" -ForegroundColor Gray
+    } else {
+        Write-Host "       + 1 Event Grid subscription created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+    }
 }
 
 # --- Summary ---
