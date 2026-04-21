@@ -12,6 +12,7 @@ An event-driven, serverless pipeline that **automatically crawls web domains**, 
   - [Features](#features)
   - [Architecture](#architecture)
   - [How To Run and Deploy](#how-to-run-and-deploy)
+  - [Web Chat Widget](#web-chat-widget)
   - [Project Structure](#project-structure)
   - [Configuration](#configuration)
   - [License](#license)
@@ -61,6 +62,12 @@ Five Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 | [Local Development Guide](docs/local-development-and-deployment.md) | Clone, configure, run locally with `func start`, debug in VS Code |
 | [Permissions and Roles](docs/permissions-and-roles.md) | Complete RBAC reference for deployer, managed identity, and developer identities |
 | [Architecture](docs/architecture.md) | Event-driven data flow, layered code design, search index schema |
+
+## Web Chat Widget
+
+A standalone web chat interface that connects to the Copilot Studio agent powered by this pipeline. The widget uses [Bot Framework Web Chat](https://github.com/microsoft/BotFramework-WebChat) with Direct Line to provide a browser-based conversational UI.
+
+Source code and setup instructions are in the [`webchat-widget/`](webchat-widget/) folder.
 
 ## Project Structure
 

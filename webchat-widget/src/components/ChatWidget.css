@@ -1,0 +1,331 @@
+/*
+ * CMS Assistant Widget — drop-in replacement for c-bedrock-widget.
+ * CSS extracted from cloud.cms.gov/styles.54c75dd06bf80aeb44e8.css
+ * and matched 1:1 with the existing Bedrock widget.
+ */
+
+/* ===== Launcher FAB (bottom-left, matches existing) ===== */
+.c-bedrock-widget__launcher {
+  align-items: center;
+  background: linear-gradient(135deg, #0d2499, #09196b);
+  border: 1px solid #fff;
+  border-radius: 100%;
+  bottom: 24px;
+  box-shadow: 0 0 0.25rem 0.25rem rgba(0, 0, 0, 0.34);
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  font-size: 24px;
+  height: 56px;
+  justify-content: center;
+  left: 24px;
+  outline: none;
+  position: fixed;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  width: 56px;
+  z-index: 10000;
+}
+.c-bedrock-widget__launcher:hover {
+  transform: scale(1.1);
+}
+.c-bedrock-widget__launcher:focus {
+  outline: 2px solid #3e94cf;
+  outline-offset: 2px;
+}
+
+/* ===== Widget Container ===== */
+.c-bedrock-widget__container {
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 0 0.25rem 0.25rem rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: fixed;
+  transition: box-shadow 0.2s;
+  z-index: 10001;
+}
+.c-bedrock-widget__container.is-dragging,
+.c-bedrock-widget__container.is-resizing {
+  box-shadow: 0 1.5rem 5rem rgba(0, 0, 0, 0.2);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ===== Header ===== */
+.c-bedrock-widget__header {
+  align-items: center;
+  background: linear-gradient(135deg, #0d2499, #09196b);
+  color: #fff;
+  cursor: move;
+  display: flex;
+  justify-content: space-between;
+  padding: 24px;
+  user-select: none;
+  -webkit-user-select: none;
+  flex-shrink: 0;
+}
+.c-bedrock-widget__header:active {
+  cursor: grabbing;
+}
+
+.c-bedrock-widget__header-content {
+  flex: 1 1;
+}
+.c-bedrock-widget__header-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.c-bedrock-widget__header-subtitle {
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+.c-bedrock-widget__header-actions {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+}
+
+.c-bedrock-widget__close,
+.c-bedrock-widget__refresh {
+  align-items: center;
+  background: none;
+  border: none;
+  border-radius: 100%;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  font-size: 24px;
+  height: 32px;
+  justify-content: center;
+  padding: 0;
+  transition: background-color 0.2s;
+  width: 32px;
+}
+.c-bedrock-widget__close:hover,
+.c-bedrock-widget__refresh:hover {
+  background-color: hsla(0, 0%, 100%, 0.1);
+}
+.c-bedrock-widget__close:focus,
+.c-bedrock-widget__refresh:focus {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+/* ===== Messages / Web Chat area ===== */
+.c-bedrock-widget__messages {
+  background: #f2f2f2;
+  display: flex;
+  flex: 1 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Override Web Chat to fill the container */
+.c-bedrock-widget__messages > div {
+  height: 100%;
+}
+.c-bedrock-widget__messages [role='complementary'],
+.c-bedrock-widget__messages .webchat__basic-transcript {
+  height: 100%;
+}
+
+/* ===== Send Box Overrides (match original pill input + circular send button) ===== */
+
+/* Send box container */
+.c-bedrock-widget__messages .webchat__send-box,
+.c-bedrock-widget__messages .webchat__send-box.webchat__send-box {
+  background: #fff !important;
+  border: none !important;
+  border-top: none !important;
+  padding: 16px;
+}
+
+/* The inner row that holds input + button */
+.c-bedrock-widget__messages .webchat__send-box__main {
+  align-items: center !important;
+  border: none !important;
+  outline: none !important;
+  gap: 8px;
+}
+
+.c-bedrock-widget__messages .webchat__send-box-text-box {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+
+/* Pill-shaped text input */
+.c-bedrock-widget__messages .webchat__send-box-text-box__input,
+.c-bedrock-widget__messages .webchat__send-box__text-box textarea,
+.c-bedrock-widget__messages .webchat__send-box__text-box input {
+  background: #f2f2f2 !important;
+  border: 1px solid #d6d7d9 !important;
+  border-radius: 20px !important;
+  font-size: 14px !important;
+  padding: 10px 16px !important;
+  outline: none !important;
+  transition: border-color 0.2s, background-color 0.2s;
+}
+.c-bedrock-widget__messages .webchat__send-box-text-box__input:focus,
+.c-bedrock-widget__messages .webchat__send-box__text-box textarea:focus,
+.c-bedrock-widget__messages .webchat__send-box__text-box input:focus {
+  background: #fff !important;
+  border-color: #0d2499 !important;
+}
+
+/* Circular gradient send button */
+.c-bedrock-widget__messages .webchat__send-box__button,
+.c-bedrock-widget__messages button[title="Send"] {
+  align-items: center;
+  align-self: center;
+  background: linear-gradient(135deg, #0d2499, #09196b) !important;
+  border: none !important;
+  border-radius: 100% !important;
+  color: #fff !important;
+  cursor: pointer;
+  display: flex;
+  height: 40px !important;
+  justify-content: center;
+  min-width: 40px !important;
+  width: 40px !important;
+  padding: 0 !important;
+  transition: all 0.2s;
+  flex-shrink: 0;
+}
+.c-bedrock-widget__messages .webchat__send-box__button:hover,
+.c-bedrock-widget__messages button[title="Send"]:hover {
+  transform: scale(1.05);
+}
+.c-bedrock-widget__messages .webchat__send-box__button:focus,
+.c-bedrock-widget__messages button[title="Send"]:focus {
+  outline: 2px solid #3e94cf;
+  outline-offset: 2px;
+}
+.c-bedrock-widget__messages .webchat__send-box__button svg,
+.c-bedrock-widget__messages button[title="Send"] svg {
+  fill: #fff !important;
+}
+
+/* ===== Loading State (matches existing ● ● ● pulse) ===== */
+.c-bedrock-widget__loading {
+  color: #0d2499;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 4px;
+}
+.c-bedrock-widget__loading span {
+  animation: bedrock-pulse 1.5s infinite;
+  opacity: 0.3;
+}
+.c-bedrock-widget__loading span:first-child {
+  animation-delay: 0s;
+}
+.c-bedrock-widget__loading span:nth-child(2) {
+  animation-delay: 0.5s;
+}
+.c-bedrock-widget__loading span:nth-child(3) {
+  animation-delay: 1s;
+}
+
+@keyframes bedrock-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+/* ===== Error State ===== */
+.c-bedrock-widget__error {
+  padding: 24px;
+  text-align: center;
+  color: #5b616b;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* ===== Resize Handle ===== */
+.c-bedrock-widget__resize-handle {
+  bottom: 0;
+  cursor: nwse-resize;
+  height: 1.25rem;
+  position: absolute;
+  right: 0;
+  width: 1.25rem;
+  z-index: 1;
+}
+.c-bedrock-widget__resize-handle::after {
+  border-color: transparent transparent #5b616b;
+  border-style: solid;
+  border-width: 0 0 0.75rem 0.75rem;
+  bottom: 0.125rem;
+  content: '';
+  height: 0;
+  opacity: 0.5;
+  position: absolute;
+  right: 0.125rem;
+  width: 0;
+}
+.c-bedrock-widget__resize-handle:hover::after,
+.c-bedrock-widget__resize-handle:focus::after {
+  opacity: 0.8;
+}
+.c-bedrock-widget__resize-handle:focus {
+  outline: 2px solid #3e94cf;
+  outline-offset: -2px;
+}
+
+/* ===== Collapsible Citations / Related Links ===== */
+.c-bedrock-widget__citations {
+  margin-top: 8px;
+  border: 1px solid #d6d7d9;
+  border-radius: 8px;
+  padding: 0;
+  overflow: hidden;
+  font-size: 13px;
+}
+.c-bedrock-widget__citations summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  font-weight: 700;
+  color: #0d2499;
+  background: #e7e9f5;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+.c-bedrock-widget__citations summary::before {
+  content: '\25B6';
+  font-size: 10px;
+  transition: transform 0.2s;
+}
+.c-bedrock-widget__citations[open] summary::before {
+  transform: rotate(90deg);
+}
+.c-bedrock-widget__citations summary::-webkit-details-marker {
+  display: none;
+}
+.c-bedrock-widget__citations > *:not(summary) {
+  padding: 4px 12px;
+}
+.c-bedrock-widget__citations a {
+  color: #0d2499;
+  text-decoration: none;
+  word-break: break-word;
+}
+.c-bedrock-widget__citations a:hover {
+  text-decoration: underline;
+}
+.c-bedrock-widget__citations ul,
+.c-bedrock-widget__citations ol {
+  margin: 4px 0 8px 0;
+  padding-left: 20px;
+}
+.c-bedrock-widget__citations li {
+  margin-bottom: 4px;
+}
+.c-bedrock-widget__citations p {
+  margin: 4px 0;
+}
