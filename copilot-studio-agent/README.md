@@ -28,7 +28,7 @@ This folder contains the Copilot Studio agent as a Power Platform solution packa
 
 7. Enter the values and click **Import**.
 
-8. Once the import completes, the agent will be available in [Copilot Studio (GCC)](https://copilotstudio.gov.microsoft.us) under the selected environment.
+8. Once the import completes, the agent will be available in [Copilot Studio (GCC)](https://gcc.powerva.microsoft.us) under the selected environment.
 
 ## Finding the Environment Variable Values
 
