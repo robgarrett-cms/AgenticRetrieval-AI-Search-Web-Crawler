@@ -10,7 +10,7 @@ const TOKEN_ENDPOINT = import.meta.env.VITE_TOKEN_ENDPOINT || '';
 const DIRECT_LINE_SECRET = import.meta.env.VITE_DIRECT_LINE_SECRET || '';
 const DIRECT_LINE_DOMAIN =
   import.meta.env.VITE_DIRECT_LINE_DOMAIN ||
-  'https://directline.botframework.us/v3/directline';
+  'https://directline.botframework.com/v3/directline';
 
 const DEFAULT_WIDTH = 420;
 const DEFAULT_HEIGHT = 600;
