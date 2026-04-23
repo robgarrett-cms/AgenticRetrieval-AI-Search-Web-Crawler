@@ -41,7 +41,7 @@ const styleOptions = {
   sendBoxButtonColorOnHover: '#09196b',
   sendBoxPlaceholderColor: '#aeb0b5',
 
-  primaryFont: "'Open Sans', 'Segoe UI', system-ui, -apple-system, sans-serif",
+  primaryFont: "'Public Sans', 'Inter', 'Roboto', 'Helvetica Neue', 'Arial Nova', 'Nimbus Sans', 'Arial', sans-serif",
   fontSizeSmall: '13px',
 
   suggestedActionBackground: '#e7e9f5',
@@ -62,16 +62,41 @@ function renderMarkdown(text) {
   console.log('[renderMarkdown] called with:', JSON.stringify(text));
 
   // Split at the "Related Links" boundary before rendering markdown.
-  // Actual format: ...\n\n---\n\n### Related Links\n- Link 1: url\n...
-  const relatedPattern = /\n---\s*\n+\s*#{0,6}\s*(Related\s+Links?|Sources?|References?|Citations?|Learn\s+More)\s*:?\s*\n/i;
+  // Formats: ...\n\n### Related Links (2)\n  OR  ...\n\n---\n\n### Related Links\n
+  const relatedPattern = /\n(?:---\s*\n+)?\s*#{0,6}\s*((?:Related\s+Links?|Sources?|References?|Citations?|Learn\s+More)(?:\s*\(\d+\))?)\s*:?\s*\n/i;
   const splitMatch = text.match(relatedPattern);
   console.log('[renderMarkdown] pattern match:', splitMatch);
 
   if (splitMatch) {
     const idx = splitMatch.index;
-    const label = splitMatch[1];
-    const mainText = text.slice(0, idx);
+    let label = splitMatch[1];
+    let mainText = text.slice(0, idx);
     const linksText = text.slice(idx + splitMatch[0].length);
+
+    // Build URL map from "Link N: url" or "Link N: [url](url)" entries
+    const urlMap = {};
+    const linkEntries = linksText.matchAll(/Link\s+(\d+)\s*:\s*(?:\[.*?\]\()?(https?:\/\/[^\s)]+)/g);
+    for (const m of linkEntries) {
+      urlMap[m[1]] = m[2];
+    }
+
+    // Replace inline citation references with superscript links
+    // Handles: [1], [^1^], [^1_1^], [^1_2^] etc.
+    mainText = mainText.replace(/\[\^?(\d+)(?:[_]\d+)?\^?\]/g, (match, num) => {
+      const url = urlMap[num];
+      if (url) {
+        return `<a href="${url}" target="_blank" rel="noopener noreferrer" class="c-bedrock-widget__cite-ref" title="${url}">[${num}]</a>`;
+      }
+      return `<sup>[${num}]</sup>`;
+    });
+
+    // Append link count if not already present
+    if (!/\(\d+\)/.test(label)) {
+      const linkCount = (linksText.match(/^Link\s+\d+/gm) || []).length
+        || (linksText.match(/^-\s/gm) || []).length
+        || (linksText.match(/https?:\/\//g) || []).length;
+      if (linkCount > 0) label += ` (${linkCount})`;
+    }
     const mainHtml = md.render(mainText);
     const linksHtml = md.render(linksText);
     return `${mainHtml}<details class="c-bedrock-widget__citations"><summary>${label}</summary><div class="c-bedrock-widget__citations-body">${linksHtml}</div></details>`;

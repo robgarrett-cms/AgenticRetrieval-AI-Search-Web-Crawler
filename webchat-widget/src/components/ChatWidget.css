@@ -37,6 +37,7 @@
 .c-bedrock-widget__container {
   background: #fff;
   border-radius: 16px;
+  font-family: 'Public Sans', 'Inter', 'Roboto', 'Helvetica Neue', 'Arial Nova', 'Nimbus Sans', 'Arial', sans-serif;
   box-shadow: 0 0 0.25rem 0.25rem rgba(0, 0, 0, 0.14);
   display: flex;
   flex-direction: column;
@@ -73,6 +74,7 @@
   flex: 1 1;
 }
 .c-bedrock-widget__header-title {
+  font-family: 'Lexend', 'Inter', 'Roboto', 'Helvetica Neue', 'Arial Nova', 'Nimbus Sans', 'Arial', sans-serif;
   font-size: 16px;
   font-weight: 600;
 }
@@ -273,6 +275,19 @@
 .c-bedrock-widget__resize-handle:focus {
   outline: 2px solid #3e94cf;
   outline-offset: -2px;
+}
+
+/* ===== Inline Citation References [1] [2] ===== */
+.c-bedrock-widget__cite-ref {
+  color: #0d2499;
+  cursor: pointer;
+  font-size: 0.75em;
+  font-weight: 600;
+  text-decoration: none;
+  vertical-align: super;
+}
+.c-bedrock-widget__cite-ref:hover {
+  text-decoration: underline;
 }
 
 /* ===== Collapsible Citations / Related Links ===== */
