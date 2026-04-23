@@ -1,9 +1,37 @@
 import './ChatWidget.css';
 import { useState, useEffect, useRef, useCallback } from 'react';
-import ReactWebChat, { createDirectLine } from 'botframework-webchat';
-import markdownIt from 'markdown-it';
 
-const md = markdownIt({ html: true, linkify: true, breaks: true });
+// ---- CDN loader for botframework-webchat and markdown-it ----
+// This avoids npm import issues with bundlers like Gatsby/Webpack.
+const CDN_SCRIPTS = [
+  { src: 'https://cdn.botframework.com/botframework-webchat/latest/webchat.js', global: 'WebChat' },
+  { src: 'https://cdn.jsdelivr.net/npm/markdown-it@14/dist/markdown-it.min.js', global: 'markdownit' },
+];
+
+let _cdnReady = null;
+function loadCdnScripts() {
+  if (_cdnReady) return _cdnReady;
+  _cdnReady = Promise.all(
+    CDN_SCRIPTS.map(({ src, global: g }) => {
+      if (window[g]) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.async = true;
+        s.onload = resolve;
+        s.onerror = () => reject(new Error(`Failed to load ${src}`));
+        document.head.appendChild(s);
+      });
+    })
+  );
+  return _cdnReady;
+}
+
+let md = null;
+function getMd() {
+  if (!md) md = window.markdownit({ html: true, linkify: true, breaks: true });
+  return md;
+}
 
 // ---- Configuration ----
 const TOKEN_ENDPOINT = import.meta.env.VITE_TOKEN_ENDPOINT || '';
@@ -97,12 +125,12 @@ function renderMarkdown(text) {
         || (linksText.match(/https?:\/\//g) || []).length;
       if (linkCount > 0) label += ` (${linkCount})`;
     }
-    const mainHtml = md.render(mainText);
-    const linksHtml = md.render(linksText);
+    const mainHtml = getMd().render(mainText);
+    const linksHtml = getMd().render(linksText);
     return `${mainHtml}<details class="c-bedrock-widget__citations"><summary>${label}</summary><div class="c-bedrock-widget__citations-body">${linksHtml}</div></details>`;
   }
 
-  return md.render(text);
+  return getMd().render(text);
 }
 
 // ---- Helpers ----
@@ -118,6 +146,22 @@ function loadSession(key, fallback) {
 function saveSession(key, value) {
   if (typeof window !== 'undefined')
     sessionStorage.setItem(key, JSON.stringify(value));
+}
+
+// Render Web Chat into a DOM node using the CDN's renderWebChat(),
+// avoiding dual-React conflicts with the host app.
+function WebChatRenderer({ directLine, styleOptions, renderMarkdown }) {
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    if (!containerRef.current || !window.WebChat) return;
+    window.WebChat.renderWebChat(
+      { directLine, styleOptions, renderMarkdown },
+      containerRef.current
+    );
+  }, [directLine, styleOptions, renderMarkdown]);
+
+  return <div ref={containerRef} style={{ height: '100%' }} />;
 }
 
 export default function ChatWidget() {
@@ -258,8 +302,18 @@ export default function ChatWidget() {
   }, [isResizing, resizeStart]);
 
   // ---- Direct Line connection ----
+  const [cdnLoaded, setCdnLoaded] = useState(!!window.WebChat);
+
   useEffect(() => {
-    if (!isOpen || directLine) return;
+    if (!isOpen) return;
+    loadCdnScripts().then(() => setCdnLoaded(true)).catch((err) => {
+      console.error('CDN load error:', err);
+      setError(err.message);
+    });
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !cdnLoaded || directLine) return;
 
     async function connect() {
       try {
@@ -333,7 +387,7 @@ export default function ChatWidget() {
         if (conversationId) {
           dlOptions.conversationId = conversationId;
         }
-        const dl = createDirectLine(dlOptions);
+        const dl = window.WebChat.createDirectLine(dlOptions);
 
         // Only send startConversation for brand-new conversations
         if (!conversationId) {
@@ -362,7 +416,7 @@ export default function ChatWidget() {
       }
     }
     connect();
-  }, [isOpen, directLine]);
+  }, [isOpen, cdnLoaded, directLine]);
 
   // ---- Header drag start (ignore clicks on action buttons) ----
   const onHeaderMouseDown = (e) => {
@@ -457,8 +511,8 @@ export default function ChatWidget() {
                 <p><strong>Connection Error</strong></p>
                 <p>{error}</p>
               </div>
-            ) : directLine ? (
-              <ReactWebChat
+            ) : directLine && cdnLoaded ? (
+              <WebChatRenderer
                 directLine={directLine}
                 styleOptions={styleOptions}
                 renderMarkdown={renderMarkdown}
