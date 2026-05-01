@@ -68,8 +68,8 @@ cd C:\Projects\AgenticRetrieval-AI-Search-Web-Crawler\deploy
 | `-ProjectName` | No | `webcrawler` | Base name for all resources |
 | `-SearchSku` | No | `standard` | AI Search SKU (`basic`, `standard`, `standard2`) |
 | `-OpenAiSku` | No | `S0` | Azure OpenAI SKU |
-| `-EmbeddingCapacity` | No | `50` | Embedding model TPM capacity |
-| `-GptCapacity` | No | `50` | GPT model TPM capacity |
+| `-EmbeddingCapacity` | No | `500` | Embedding model TPM (in thousands) — default 500K TPM ≈ 50% of typical regional GlobalStandard quota |
+| `-GptCapacity` | No | `500` | GPT model TPM (in thousands) — default 500K TPM ≈ 50% of typical regional GlobalStandard quota |
 | `-HostingPlanSku` | No | `FC1` | Function App plan: `FC1` (Flex Consumption), `Y1` (Consumption), `EP1` (Elastic Premium) |
 | `-EmbeddingSkuName` | No | `GlobalStandard` | Embedding deployment SKU: `GlobalStandard`, `Standard`, `DataZoneStandard` |
 | `-GptSkuName` | No | `GlobalStandard` | GPT deployment SKU: `GlobalStandard`, `Standard`, `DataZoneStandard` |

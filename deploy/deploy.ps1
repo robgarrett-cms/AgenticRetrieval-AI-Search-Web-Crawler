@@ -24,10 +24,10 @@
   Azure OpenAI SKU. Default: S0.
 
 .PARAMETER EmbeddingCapacity
-  Embedding model TPM. Default: 551.
+  Embedding model TPM in thousands. Default: 500 (500K TPM, ~50% of typical 1M GlobalStandard regional quota).
 
 .PARAMETER GptCapacity
-  GPT model TPM. Default: 500.
+  GPT model TPM in thousands. Default: 500 (500K TPM, ~50% of typical 1M GlobalStandard regional quota).
 
 .PARAMETER HostingPlanSku
   Function App hosting plan SKU: FC1, Y1, or EP1. Default: FC1.
@@ -48,8 +48,8 @@ param(
     [string]$ProjectName = 'webcrawler',
     [string]$SearchSku = 'standard',
     [string]$OpenAiSku = 'S0',
-    [int]$EmbeddingCapacity = 50,
-    [int]$GptCapacity = 50,
+    [int]$EmbeddingCapacity = 500,
+    [int]$GptCapacity = 500,
     [string]$HostingPlanSku = 'FC1',
     [string]$EmbeddingSkuName = 'GlobalStandard',
     [string]$GptSkuName = 'GlobalStandard',
