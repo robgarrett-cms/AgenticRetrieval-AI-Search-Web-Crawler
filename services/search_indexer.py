@@ -7,7 +7,7 @@ import threading
 
 from azure.core.exceptions import AzureError, HttpResponseError
 from azure.identity import DefaultAzureCredential
-from azure.search.documents import SearchClient, SearchIndexingBufferedSender
+from azure.search.documents import SearchClient
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 logger = logging.getLogger(__name__)
@@ -17,7 +17,9 @@ _credential = DefaultAzureCredential()
 # Each doc with two 3072-dim float vectors ≈ 50KB; 100 docs ≈ 5MB (well under 16MB limit)
 _PUSH_BATCH_SIZE = 100
 
-# Cached SearchClient for query/delete operations (thread-safe, lazy-initialized)
+# Cached SearchClient for query/upload/delete operations (thread-safe, lazy-initialized).
+# Reusing this client preserves the HTTPS connection pool to *.search.windows.net
+# and the cached bearer token — eliminating per-batch TLS + token-fetch overhead.
 _search_client: SearchClient | None = None
 _search_client_lock = threading.Lock()
 
@@ -56,26 +58,25 @@ def _is_transient_search_error(exc: BaseException) -> bool:
     retry=_is_transient_search_error,
     before_sleep=lambda rs: logger.warning("Document push retrying (attempt %d)", rs.attempt_number),
 )
-def _push_batch(batch: list[dict], endpoint: str, index_name: str) -> tuple[int, int]:
-    """Push a single batch of documents with retry on transient errors."""
+def _push_batch(batch: list[dict]) -> tuple[int, int]:
+    """Push a single batch of documents using the cached SearchClient.
+
+    Uses ``merge_or_upload_documents`` directly on the cached SearchClient
+    instead of spinning up a per-batch ``SearchIndexingBufferedSender``
+    (which has its own thread-pool + buffering machinery — overkill for
+    one-shot pre-chunked batches).
+    """
+    client = _get_search_client()
+    results = client.merge_or_upload_documents(documents=batch)
+
     failure_count = 0
-
-    def on_error(error):
-        nonlocal failure_count
-        failure_count += 1
-        logger.warning(
-            "Document push failed",
-            extra={"error_message": str(error)},
-        )
-
-    with SearchIndexingBufferedSender(
-        endpoint=endpoint,
-        index_name=index_name,
-        credential=_credential,
-        on_error=on_error,
-    ) as sender:
-        sender.merge_or_upload_documents(documents=batch)
-
+    for r in results:
+        if not r.succeeded:
+            failure_count += 1
+            logger.warning(
+                "Document push failed",
+                extra={"key": getattr(r, "key", None), "error_message": getattr(r, "error_message", "")},
+            )
     success_count = len(batch) - failure_count
     return success_count, failure_count
 
@@ -86,9 +87,6 @@ def push_documents(documents: list[dict]) -> tuple[int, int]:
     Splits into batches of 100 to respect payload size limits.
     Returns (success_count, failure_count).
     """
-    endpoint = os.environ["SEARCH_ENDPOINT"]
-    index_name = os.environ["SEARCH_INDEX_NAME"]
-
     if not documents:
         return 0, 0
 
@@ -101,7 +99,7 @@ def push_documents(documents: list[dict]) -> tuple[int, int]:
         end = start + _PUSH_BATCH_SIZE
         batch = documents[start:end]
 
-        success, failure = _push_batch(batch, endpoint, index_name)
+        success, failure = _push_batch(batch)
         total_success += success
         total_failure += failure
 

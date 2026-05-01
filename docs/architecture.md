@@ -19,6 +19,7 @@ keywords:
 * [Layered Code Architecture](#layered-code-architecture)
 * [Search Index Schema](#search-index-schema)
 * [Authentication and Security](#authentication-and-security)
+* [Performance and Reliability](#performance-and-reliability)
 * [Key Design Decisions](#key-design-decisions)
 
 ## Overview
@@ -147,12 +148,12 @@ The pipeline is fully event-driven. Actions are triggered by events: blob creati
 | ---- | ------ | --------- |
 | 1    | The `.md` blob creation fires another `BlobCreated` event | Event Grid |
 | 2    | The `MarkdownToSearchIndex` function triggers (parallelism controlled by `host.json` `maxDegreeOfParallelism: 2`) | Function App |
-| 3    | A GPT call generates: (a) narrative summary (10-20 sentences with dates, acronyms, program names), (b) 20-40 atomic propositions, (c) structured entities (organizations, programs, dates, locations, regulations), (d) 15-30 keywords. Retry: 8 attempts, exponential backoff 4-120s | `enrichment_service` |
-| 4    | Narrative + propositions are concatenated into the `summary` field; embedding generated from combined text | `enrichment_service` |
-| 5    | The markdown is chunked by headings with token-window fallback | `chunking_service` |
-| 6    | Vector embeddings are generated for each chunk (batched, max 16 per API call, with retry) | `embedding_service` |
-| 7    | The search index, knowledge source, and knowledge base are auto-created if missing (thread-safe with double-checked locking) | `search_setup` service |
-| 8    | Documents are pushed to the index with entity fields denormalized per chunk (batched, max 100 per request, with retry) | `search_indexer` service |
+| 3    | The markdown is chunked by headings with token-window fallback (local CPU — fast) | `chunking_service` |
+| 4    | **Enrichment and embedding run in parallel** via a 2-worker `ThreadPoolExecutor` (independent I/O-bound calls). Both must succeed before pushing. | `search_indexing_manager` |
+| 4a   | Enrichment branch: GPT call generates (a) narrative summary (10-20 sentences with dates, acronyms, program names), (b) 20-40 atomic propositions, (c) structured entities (organizations, programs, dates, locations, regulations), (d) 15-30 keywords, plus an embedding for the combined summary+propositions. Retry: 8 attempts, exponential backoff 4-120s. | `enrichment_service` |
+| 4b   | Embedding branch: vector embeddings for each chunk are generated, **batched (16/req)** and **dispatched in parallel** (default 4 concurrent batches, tunable via `EMBEDDING_PARALLELISM`). Retry on 429/timeout. | `embedding_service` |
+| 5    | The search index, knowledge source, and knowledge base are auto-created if missing (thread-safe with double-checked locking; pre-warmed at cold start) | `search_setup` service |
+| 6    | Documents are pushed to the index via the cached `SearchClient.merge_or_upload_documents` (batched, 100/req, with retry) | `search_indexer` service |
 
 ### Stage 3 — Agentic Retrieval Query (SearchQuery)
 
@@ -160,11 +161,24 @@ The pipeline is fully event-driven. Actions are triggered by events: blob creati
 | ---- | ------ | --------- |
 | 1    | User sends a POST request to `/api/search` with a question | HTTP Client |
 | 2    | The question is validated via Pydantic `QueryRequest` model | Function App |
-| 3    | The `KnowledgeBaseRetrievalClient` queries the knowledge base | `search_query_manager` |
+| 3    | The cached `KnowledgeBaseRetrievalClient` singleton queries the knowledge base (no per-request TLS or token-acquisition overhead) | `search_query_manager` |
 | 4    | The knowledge base decomposes the query into subqueries | Azure AI Search |
 | 5    | Subqueries run against the index with semantic reranking | Azure AI Search |
 | 6    | The GPT model synthesizes a grounded answer with citations | Azure OpenAI |
 | 7    | The response is returned as JSON with answer, references, and activity | Function App |
+
+### Stage 4 — Keep-Alive Probe (Ping)
+
+| Step | Action | Component |
+| ---- | ------ | --------- |
+| 1    | External monitor (Azure Monitor availability test, uptime probe, etc.) sends `GET /api/ping` | HTTP Client |
+| 2    | The endpoint warms the cached `KnowledgeBaseRetrievalClient` (forces lazy init + token cache prime) without calling the LLM | `search_query_manager.warm_kb_client` |
+| 3    | Optional `?check=search` query parameter triggers `get_search_doc_count()` against the cached `SearchIndexClient` for a deeper liveness signal | `search_setup` |
+| 4    | Returns 200 OK with `{ status, kb, latency_ms }` and `Cache-Control: no-store`. No Cosmos logging, no LLM cost. | Function App |
+
+### Stage 5 — Scale-Out Warmup (WarmUp Trigger)
+
+A native `@app.warm_up_trigger` function fires once per new instance during Flex Consumption / Premium scale-out, **before** user traffic is routed to that instance. It pre-initializes the cached SDK clients (`KnowledgeBaseRetrievalClient`, `SearchIndexClient`) so the first `/api/search` on the new instance does **not** pay the cold TLS + token-acquisition cost. The trigger is a no-op on Consumption (Y1) plans — the runtime simply ignores the binding.
 
 ## Layered Code Architecture
 
@@ -247,6 +261,47 @@ All Azure service communication uses **Managed Identity** via `DefaultAzureCrede
 
 For the complete RBAC role assignment matrix (application, service-to-service, deployer, and local development), see **[Permissions and Roles Reference](permissions-and-roles.md)**.
 
+## Performance and Reliability
+
+The pipeline is tuned for low-latency search and high-throughput ingestion:
+
+### Cold-start mitigation
+
+* **Always-ready instances** — the default Flex Consumption deployment reserves **2** always-ready HTTP instances (`scaleAndConcurrency.alwaysReady: [{ name: 'http', instanceCount: 2 }]`) so `/api/search` and `/api/ping` never pay a scale-from-zero cold start. Background triggers (queue, blob, timer) intentionally remain on-demand to keep idle cost at zero. Drop to 1 for dev/test; raise for high-QPS prod.
+* **WarmUp trigger** — `@app.warm_up_trigger` fires on every Flex/Premium scale-out *before* user traffic is routed to the new instance, pre-initializing the cached SDK clients (TLS handshake + bearer token).
+* **Module-level resource pre-creation** — `ensure_search_resources()` runs at function-app cold start so the first blob trigger does not block on index/KB creation.
+* **`/api/ping` keep-alive endpoint** — anonymous, LLM-free, Cosmos-free probe that touches the cached `KnowledgeBaseRetrievalClient` (and optionally `SearchIndexClient` via `?check=search`). Recommended cadence: every ~5 min from an external monitor.
+
+### Singleton SDK clients (per [Functions Static clients guidance](https://learn.microsoft.com/azure/azure-functions/manage-connections#static-clients))
+
+All Azure SDK clients are constructed once per worker process and reused, preserving HTTPS connection pools and bearer-token caches:
+
+| Client | Module |
+|---|---|
+| `KnowledgeBaseRetrievalClient` | `managers.search_query_manager` |
+| `SearchClient` (push, query, delete) | `services.search_indexer` |
+| `SearchIndexClient` (provisioning) | `services.search_setup` |
+| `BlobServiceClient` | `services.blob_service` |
+| `QueueClient` | `services.queue_service` |
+| `AzureOpenAI` (embeddings) | `services.embedding_service` |
+| `AzureOpenAI` (enrichment) | `services.enrichment_service` |
+| `CosmosClient` | `services.cosmos_service` |
+| `httpx.Client` (web crawl) | `services.web_crawler` |
+
+All initialize via thread-safe double-checked locking. `tiktoken` encoders are also cached at module load.
+
+### Parallelism
+
+* **Indexing pipeline** — chunking is done first (local CPU, fast), then enrichment (GPT) and chunk embedding run concurrently via a 2-worker `ThreadPoolExecutor`. Saves the smaller of the two times per page (typically 1–3 s of embedding hidden inside the 5–15 s enrichment window).
+* **Embedding batches** — 16-chunk batches dispatched in parallel (default 4 workers, `EMBEDDING_PARALLELISM`). Order is preserved.
+* **Queue fan-out** — `enqueue_url_messages` switches from sequential (<32 messages) to a thread pool (default 8 workers, `QUEUE_SEND_PARALLELISM`) above the threshold.
+
+### Bounded retry behavior
+
+* **`max_retries=0` on Azure OpenAI clients** — without this, the SDK's default 2 retries would compound with our tenacity decorators (5–8 attempts) into 15–24 actual API calls per failure with very long total backoff. tenacity is now in sole control.
+* **Explicit timeouts** — 60 s for embeddings, 120 s for enrichment, 30 s for URL fetch (override via `URL_FETCH_TIMEOUT_SECONDS`).
+* **Circuit breakers** — separate breakers for `openai-embedding`, `openai-gpt`, and `search-kb-retrieval` (5 failures → 60 s cooldown) prevent cascading retries during sustained outages.
+
 ## Key Design Decisions
 
 * **Domain-depth crawl**: `DomainCrawl` HTTP trigger performs BFS discovery of same-domain pages up to a configurable depth, replacing the legacy txt-upload mechanism
@@ -262,4 +317,4 @@ For the complete RBAC role assignment matrix (application, service-to-service, d
 * **Auto-provisioning**: The index, knowledge source, and knowledge base are created automatically on first invocation — no manual setup step required
 * **Upsert semantics**: Deterministic document IDs (SHA-256 of URL + chunk index) enable re-indexing without duplicates
 * **Batched API calls**: Embeddings are batched (16 per request), document pushes are batched (100 per request) to respect API limits and reduce cost
-* **Client caching**: Azure SDK clients (`BlobServiceClient`, `SearchIndexClient`, `AzureOpenAI`) are cached at module level to avoid per-request instantiation overhead
+* **Client caching**: All Azure SDK clients are cached at module level — see [Performance and Reliability](#performance-and-reliability) for the full list

@@ -19,13 +19,16 @@ An event-driven, serverless pipeline that **automatically crawls web domains**, 
 
 ## Overview
 
-Five Azure Functions (Python 3.11, V2 programming model) forming an end-to-end pipeline. See [Architecture](docs/architecture.md) for the full event-driven data flow and layered code design.
+Six Azure Functions (Python 3.11, V2 programming model) plus a native warmup trigger forming an end-to-end pipeline. See [Architecture](docs/architecture.md) for the full event-driven data flow and layered code design.
 
 1. **DomainCrawl** — HTTP POST endpoint (`/api/crawl`) that triggers a BFS crawl of configured seed domains up to a configurable depth (default 2). Discovers same-domain links, fetches pages, converts to markdown, and stores in blob storage. Detects content changes via SHA-256 hashing to skip unchanged pages. Cleans up stale blobs for removed pages. Includes a concurrency guard that returns HTTP 409 if a crawl is already in progress.
 2. **ProcessSingleUrl** — Queue trigger that picks up a single URL message, fetches the page, converts HTML to markdown, and stores the `.md` file in the output container. Auto-scales across instances.
-3. **MarkdownToSearchIndex** — Triggered when `.md` files land in the output container. Enriches the document with GPT summary/keywords, chunks the markdown, generates vector embeddings, and pushes documents into an Azure AI Search index configured for **Agentic Retrieval**.
-4. **SearchQuery** — HTTP POST endpoint (`/api/search`) that accepts a question and returns a grounded answer with citations via Agentic Retrieval.
+3. **MarkdownToSearchIndex** — Triggered when `.md` files land in the output container. Enriches the document with GPT summary/keywords, chunks the markdown, generates vector embeddings (enrichment + embedding run **in parallel**), and pushes documents into an Azure AI Search index configured for **Agentic Retrieval**.
+4. **SearchQuery** — HTTP POST endpoint (`/api/search`) that accepts a question and returns a grounded answer with citations via Agentic Retrieval. Uses a cached `KnowledgeBaseRetrievalClient` singleton to avoid per-request TLS + auth overhead.
 5. **ScheduledIngestion** — Timer trigger that automatically re-crawls all configured domains on a configurable schedule (`INGESTION_SCHEDULE`, default: every 6 hours). Reuses the same pipeline as DomainCrawl with a Cosmos DB-based concurrency guard to prevent overlapping runs.
+6. **Ping** — Lightweight HTTP GET endpoint (`/api/ping`, anonymous) for keep-alive probing. Warms the cached SDK clients without calling the LLM (no token cost). Optional `?check=search` performs a deeper liveness check against AI Search. Suitable for Azure Monitor availability tests or external uptime monitors.
+
+A **WarmUp** trigger (`@app.warm_up_trigger`) also fires on Flex Consumption / Premium scale-out events to pre-initialize SDK clients on new instances *before* user traffic is routed to them. No-op on Consumption (Y1) plans.
 
 ## Features
 
@@ -38,9 +41,13 @@ Five Azure Functions (Python 3.11, V2 programming model) forming an end-to-end p
 - **HTML → Markdown** — strips boilerplate (scripts, nav, footer) and converts to clean markdown
 - **Markdown → AI Search** — token-aware chunking with vector embeddings (text-embedding-3-large)
 - **Agentic Retrieval** — knowledge source + knowledge base for LLM-powered Q&A with citations
-- **Retry with exponential backoff** — all Azure OpenAI and Search API calls use tenacity-based retry for transient errors (429, timeout)
+- **Retry with exponential backoff** — all Azure OpenAI and Search API calls use tenacity-based retry for transient errors (429, timeout). SDK-level retries are disabled (`max_retries=0`) so tenacity has sole control and failure latency is bounded.
 - **Thread-safe resource provisioning** — search index/KB auto-creation uses double-checked locking for concurrent blob triggers
-- **Batched API calls** — embeddings batched (16/req), document pushes batched (100/req) for cost and reliability
+- **Cached SDK client singletons** — `KnowledgeBaseRetrievalClient`, `SearchClient`, `BlobServiceClient`, `QueueClient`, `AzureOpenAI`, and `httpx.Client` are all initialized once per worker process and reused across invocations (per Functions [Static clients](https://learn.microsoft.com/azure/azure-functions/manage-connections#static-clients) guidance), preserving HTTPS connection pools and bearer-token caches.
+- **Parallel indexing pipeline** — enrichment (GPT) and chunk embedding (16-batch parallel) run concurrently after chunking; embedding batches are also dispatched in parallel (default 4 workers, tunable via `EMBEDDING_PARALLELISM`).
+- **Parallel queue fan-out** — URL enqueue switches to a thread pool above 32 messages (tunable via `QUEUE_SEND_PARALLELISM`).
+- **Always-ready instances + warmup trigger** — default Flex Consumption deployment reserves 2 always-ready HTTP instances and uses a native warmup trigger to pre-init SDK clients on scale-out, eliminating cold start on `/api/search` and `/api/ping`.
+- **Batched API calls** — embeddings batched (16/req), document pushes batched (100/req) via the cached `SearchClient`
 - **Configurable rate limiting** — delay between requests to avoid overloading target servers
 - **Max URL cap** — configurable limit per domain per crawl run (default 100)
 - **Scheduled ingestion** — automatic re-crawl on a configurable timer schedule (default: every 6 hours) with Cosmos DB-based concurrency guard
@@ -74,7 +81,7 @@ Source code and setup instructions are in the [`webchat-widget/`](webchat-widget
 The codebase follows a strict layered architecture: `function_app.py` (triggers) → `managers/` (orchestration) → `services/` (atomic ops) → `models/` (data). See [Architecture — Layered Code Architecture](docs/architecture.md#layered-code-architecture) for details.
 
 ```
-├── function_app.py              # Five Azure Functions (DomainCrawl + ProcessSingleUrl + MarkdownToSearchIndex + SearchQuery + ScheduledIngestion)
+├── function_app.py              # Six Azure Functions (DomainCrawl + ProcessSingleUrl + MarkdownToSearchIndex + SearchQuery + ScheduledIngestion + Ping) + WarmUp trigger
 ├── host.json                    # Functions host config (queue batchSize, blob parallelism, retry settings)
 ├── requirements.txt             # Pinned Python dependencies
 ├── local.settings.sample.json   # Template for local config
@@ -129,6 +136,8 @@ All settings are configured via application settings (environment variables). Se
 | `CHUNK_OVERLAP_TOKENS` | No | `50` | Token overlap between chunks |
 | `REASONING_EFFORT` | No | `medium` | Knowledge base reasoning effort (minimal/low/medium) |
 | `INGESTION_SCHEDULE` | No | `0 0 */6 * * *` | NCRONTAB cron expression for automatic re-crawl (6-field: `{sec} {min} {hr} {day} {mon} {dow}`) |
+| `EMBEDDING_PARALLELISM` | No | `4` | Number of embedding batches dispatched in parallel per indexed page |
+| `QUEUE_SEND_PARALLELISM` | No | `8` | Worker count for parallel queue sends (kicks in above 32 messages) |
 | `COSMOS_ENDPOINT` | No | `""` | Cosmos DB endpoint for pipeline logging (empty = skip logging) |
 | `COSMOS_DATABASE_NAME` | No | `pipeline-logs` | Cosmos DB database name |
 

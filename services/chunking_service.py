@@ -10,6 +10,10 @@ logger = logging.getLogger(__name__)
 
 _HEADING_PATTERN = re.compile(r"^(#{1,3})\s+", re.MULTILINE)
 
+# Cache tiktoken encoder at module load — encoder construction does a small
+# amount of work and we use it on every chunk_markdown call.
+_ENCODING = tiktoken.get_encoding("cl100k_base")
+
 
 def _count_tokens(text: str, encoding: tiktoken.Encoding) -> int:
     return len(encoding.encode(text))
@@ -21,7 +25,7 @@ def chunk_markdown(
     """Split markdown by headings, with fallback to token-window chunking."""
     max_tokens = int(os.environ.get("CHUNK_MAX_TOKENS", "512"))
     overlap_tokens = int(os.environ.get("CHUNK_OVERLAP_TOKENS", "50"))
-    encoding = tiktoken.get_encoding("cl100k_base")
+    encoding = _ENCODING
 
     # Split by headings (H1/H2/H3)
     sections = _split_by_headings(content)

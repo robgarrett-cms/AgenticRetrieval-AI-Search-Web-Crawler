@@ -26,25 +26,32 @@ _client: AzureOpenAI | None = None
 
 _cb = circuit_breaker("openai-gpt", failure_threshold=5, cooldown_seconds=60)
 
+# Cache tiktoken encoder at module load — used on every enrichment call.
+_ENCODING = tiktoken.get_encoding("cl100k_base")
+
 
 def _get_client() -> AzureOpenAI:
     global _client
     if _client is None:
+        # max_retries=0: tenacity owns retries; SDK's default 2 would compound
+        # our 8-attempt loop into up to 24 actual calls per failure.
+        # timeout=120s: enrichment GPT call can take ~30-60s on large docs.
         _client = AzureOpenAI(
             azure_endpoint=os.environ["AOAI_ENDPOINT"],
             azure_ad_token_provider=_token_provider,
             api_version="2024-06-01",
+            max_retries=0,
+            timeout=120.0,
         )
     return _client
 
 
 def _truncate_by_tokens(content: str, max_tokens: int = 28000) -> str:
     """Truncate content to fit within a token budget using tiktoken."""
-    encoding = tiktoken.get_encoding("cl100k_base")
-    tokens = encoding.encode(content)
+    tokens = _ENCODING.encode(content)
     if len(tokens) <= max_tokens:
         return content
-    return encoding.decode(tokens[:max_tokens])
+    return _ENCODING.decode(tokens[:max_tokens])
 
 
 @_cb

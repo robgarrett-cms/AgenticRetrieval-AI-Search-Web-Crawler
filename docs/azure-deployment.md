@@ -106,7 +106,12 @@ After the script completes successfully, it prints the endpoints:
   Function App : https://func-webcrawler-XXXX.azurewebsites.net
   DomainCrawl  : POST https://func-webcrawler-XXXX.azurewebsites.net/api/crawl
   SearchQuery  : POST https://func-webcrawler-XXXX.azurewebsites.net/api/search
+  Ping         : GET  https://func-webcrawler-XXXX.azurewebsites.net/api/ping  (anonymous; keep-alive probe)
 ```
+
+> **Always-ready instances**: The default Bicep deployment configures **2 always-ready HTTP instances** on Flex Consumption (`scaleAndConcurrency.alwaysReady` in `deploy/infra/modules/functionapp.bicep`). This eliminates cold start on `/api/search` and `/api/ping`, and is the zone-redundancy minimum. Approximate baseline cost: ~$90/month for two 2-GB instances. To reduce cost in dev/test, change `instanceCount: 2` to `instanceCount: 1` (or remove the `alwaysReady` block entirely for pure scale-to-zero).
+>
+> **Keep-alive monitoring**: Configure an Azure Monitor availability test (or any external uptime monitor) hitting `/api/ping` every ~5 minutes from 2-3 regions. The endpoint is anonymous, costs no LLM tokens, and warms the cached `KnowledgeBaseRetrievalClient`. Use `?check=search` for a deeper liveness probe that also touches AI Search.
 
 ### Verify resources in the portal
 
@@ -161,6 +166,26 @@ curl -X POST "${FUNC_URL}/api/crawl?code=${FUNC_KEY}" \
 curl -X POST "${FUNC_URL}/api/search?code=${FUNC_KEY}" \
   -H "Content-Type: application/json" \
   -d '{"question": "What does this content cover?"}'
+```
+
+### Verify the keep-alive ping
+
+```bash
+# Anonymous — no function key required.
+curl -s "${FUNC_URL}/api/ping" | jq
+# Deeper probe (also verifies AI Search is reachable):
+curl -s "${FUNC_URL}/api/ping?check=search" | jq
+```
+
+Expected response:
+
+```json
+{
+  "status": "ok",
+  "service": "agentic-retrieval",
+  "kb": { "kb_client_initialized": true, "kb_client_was_warm": true, "endpoint_host": "..." },
+  "latency_ms": 3.1
+}
 ```
 
 ---

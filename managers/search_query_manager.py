@@ -2,6 +2,7 @@
 
 import logging
 import os
+import threading
 
 from azure.core.exceptions import HttpResponseError
 from azure.identity import DefaultAzureCredential
@@ -21,6 +22,29 @@ logger = logging.getLogger(__name__)
 _credential = DefaultAzureCredential()
 
 _cb = circuit_breaker("search-kb-retrieval", failure_threshold=5, cooldown_seconds=60)
+
+# Cached KnowledgeBaseRetrievalClient (thread-safe, lazy init).
+# The Azure SDK clients are thread-safe and intended to be reused across
+# requests — see https://learn.microsoft.com/azure/azure-functions/manage-connections#static-clients.
+# Reusing the client preserves the underlying HTTPS connection pool and
+# bearer-token caching, eliminating per-request TLS handshake + token
+# acquisition overhead on the hot /api/search path.
+_kb_client: KnowledgeBaseRetrievalClient | None = None
+_kb_client_lock = threading.Lock()
+
+
+def _get_kb_client() -> KnowledgeBaseRetrievalClient:
+    """Return a cached KnowledgeBaseRetrievalClient (double-checked locking)."""
+    global _kb_client
+    if _kb_client is None:
+        with _kb_client_lock:
+            if _kb_client is None:
+                _kb_client = KnowledgeBaseRetrievalClient(
+                    endpoint=os.environ["SEARCH_ENDPOINT"],
+                    knowledge_base_name=os.environ["KNOWLEDGE_BASE_NAME"],
+                    credential=_credential,
+                )
+    return _kb_client
 
 
 def _is_transient_error(exc: BaseException) -> bool:
@@ -42,20 +66,33 @@ def _retrieve_with_retry(client: KnowledgeBaseRetrievalClient, req: KnowledgeBas
     return client.retrieve(retrieval_request=req)
 
 
+def warm_kb_client() -> dict:
+    """Warm the cached KnowledgeBaseRetrievalClient and return a status dict.
+
+    Used by the /api/ping keep-alive endpoint to:
+    - Force lazy-init of the singleton client (TLS handshake + token cache prime)
+    - Keep the underlying HTTPS connection pool to *.search.windows.net warm
+
+    Does NOT call retrieve() — that would consume LLM tokens. Returns whether
+    the client was already initialized so callers can observe warm vs cold.
+    """
+    was_warm = _kb_client is not None
+    client = _get_kb_client()
+    return {
+        "kb_client_initialized": True,
+        "kb_client_was_warm": was_warm,
+        "endpoint_host": getattr(client, "_endpoint", os.environ.get("SEARCH_ENDPOINT", "")),
+    }
+
+
 def query_knowledge_base(question: str) -> dict:
     """Query the knowledge base via Agentic Retrieval.
 
     Returns a dict with keys: answer, references, activity.
     """
-    search_endpoint = os.environ["SEARCH_ENDPOINT"]
-    knowledge_base_name = os.environ["KNOWLEDGE_BASE_NAME"]
     knowledge_source_name = os.environ["KNOWLEDGE_SOURCE_NAME"]
 
-    client = KnowledgeBaseRetrievalClient(
-        endpoint=search_endpoint,
-        knowledge_base_name=knowledge_base_name,
-        credential=_credential,
-    )
+    client = _get_kb_client()
 
     req = KnowledgeBaseRetrievalRequest(
         messages=[

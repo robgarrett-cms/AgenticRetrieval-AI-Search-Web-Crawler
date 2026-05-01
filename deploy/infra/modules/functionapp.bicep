@@ -125,6 +125,21 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
       scaleAndConcurrency: {
         maximumInstanceCount: 100
         instanceMemoryMB: 2048
+        // Always-ready instances for the HTTP scale group.
+        // Eliminates cold start on /api/search and /api/ping by keeping
+        // 2 instances perpetually warm. Background triggers (queue, blob,
+        // timer) intentionally remain on-demand — cold start there is
+        // acceptable and costs nothing when idle.
+        // 2 is the prod default: covers the zone-redundancy minimum and
+        // survives a single-instance recycle without a user-visible cold
+        // start. Drop to 1 for dev/test to halve always-ready baseline cost.
+        // See: https://learn.microsoft.com/azure/azure-functions/flex-consumption-plan#always-ready-instances
+        alwaysReady: [
+          {
+            name: 'http'
+            instanceCount: 2
+          }
+        ]
       }
     } : null
     siteConfig: {
