@@ -20,8 +20,8 @@ param embeddingDeploymentName string = 'text-embedding-3-large'
 @description('Embedding model name')
 param embeddingModelName string = 'text-embedding-3-large'
 
-@description('Embedding model TPM capacity (in thousands). Default 500 = 500K TPM ≈ 50% of the typical 1M regional GlobalStandard quota for text-embedding-3-large.')
-param embeddingCapacity int = 500
+@description('Embedding model TPM capacity (in thousands). Default 200 = 200K TPM. Tune via -EmbeddingCapacity; verify regional quota with pre-flight.ps1.')
+param embeddingCapacity int = 200
 
 @description('GPT model deployment name')
 param gptDeploymentName string = 'gpt-4.1'
@@ -29,8 +29,8 @@ param gptDeploymentName string = 'gpt-4.1'
 @description('GPT model name')
 param gptModelName string = 'gpt-4.1'
 
-@description('GPT model TPM capacity (in thousands). Default 500 = 500K TPM ≈ 50% of the typical 1M regional GlobalStandard quota for gpt-4.1.')
-param gptCapacity int = 500
+@description('GPT model TPM capacity (in thousands). Default 200 = 200K TPM. Tune via -GptCapacity; verify regional quota with pre-flight.ps1.')
+param gptCapacity int = 200
 
 @description('Cognitive Services account kind: OpenAI or AIServices (AI Foundry)')
 param accountKind string = 'AIServices'
