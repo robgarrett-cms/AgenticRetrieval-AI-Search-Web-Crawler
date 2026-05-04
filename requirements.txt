@@ -6,7 +6,7 @@ pydantic==2.12.5
 httpx==0.28.1
 markdownify==1.2.2
 beautifulsoup4==4.14.3
-azure-search-documents>=11.6.0b13
+azure-search-documents==11.7.0b2
 openai
 tiktoken
 tenacity>=8.2.0
