@@ -426,36 +426,45 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host ""
 Write-Host "[5/6] Waiting for Functions to Load" -ForegroundColor Yellow
 
-# Trigger a cold start so the FC1 app wakes up and registers its functions/keys.
-# Without this, the ARM polling loops below spin for minutes against a scaled-to-zero app.
-Write-Host "       Triggering cold start..." -ForegroundColor Gray
-try {
-    $null = Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net" `
-        -Method GET -TimeoutSec 60 -UseBasicParsing -ErrorAction SilentlyContinue
-} catch {
-    # Any response (even 4xx/5xx) means the app woke up -- swallow errors.
-}
-
-# Wait for functions to appear in the function list.
-# On redeploy, functions re-register quickly; use shorter ceiling/cadence.
-$funcMaxWait = if ($isRedeploy) { 60 } else { 180 }
-$funcInterval = if ($isRedeploy) { 5 } else { 10 }
-$funcWait = 0
-while ($funcWait -lt $funcMaxWait) {
-    $funcList = az functionapp function list --name $funcAppName --resource-group $ResourceGroup --query "[].name" -o tsv 2>$null
-    if ($funcList) {
-        $funcCount = ($funcList -split "`n" | Where-Object {$_}).Count
-        if ($funcCount -gt 0) {
-            Write-Host "       + $funcCount functions loaded" -ForegroundColor Green
+# Hit the /api/ping endpoint (anonymous auth) to force the function worker to
+# fully initialize, loading all extensions including the blob trigger extension
+# which creates the blobs_extension system key we need for Event Grid.
+# A GET to the root URL only hits the front-end proxy and doesn't start the worker.
+Write-Host "       Triggering function worker cold start via /api/ping..." -ForegroundColor Gray
+$pingMaxWait = if ($isRedeploy) { 60 } else { 120 }
+$pingInterval = 10
+$pingWait = 0
+$pingOk = $false
+while ($pingWait -lt $pingMaxWait) {
+    try {
+        $resp = Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net/api/ping" `
+            -Method GET -TimeoutSec 30 -UseBasicParsing -ErrorAction Stop
+        Write-Host "       + Function worker is alive (HTTP $($resp.StatusCode), $($pingWait)s)" -ForegroundColor Green
+        $pingOk = $true
+        break
+    } catch {
+        $status = $null
+        if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+        if ($status -and $status -ne 503) {
+            # Any non-503 response means the worker loaded (even 404/500)
+            Write-Host "       + Function worker is alive (HTTP $status, $($pingWait)s)" -ForegroundColor Green
+            $pingOk = $true
             break
         }
+        $pingWait += $pingInterval
+        if ($pingWait -lt $pingMaxWait) {
+            Write-Host "       Waiting for function worker... $($pingWait)/$($pingMaxWait) s" -ForegroundColor Gray
+            Start-Sleep -Seconds $pingInterval
+        }
     }
-    Start-Sleep -Seconds $funcInterval
-    $funcWait += $funcInterval
-    Write-Host "       Waiting for functions to load... $($funcWait)/$($funcMaxWait) s" -ForegroundColor Gray
+}
+if (-not $pingOk) {
+    Write-Host "       Function worker did not respond after $($pingMaxWait)s (will still try for keys)" -ForegroundColor Yellow
 }
 
-# Now get the blob extension key
+# Now get the blob extension key.
+# Skip the unreliable 'az functionapp function list' ARM check -- on FC1 it
+# takes minutes to reflect registered functions even when the worker is running.
 $maxWait = 120
 $waited = 0
 $blobKey = $null
