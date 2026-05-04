@@ -137,7 +137,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         alwaysReady: [
           {
             name: 'http'
-            instanceCount: 2
+            instanceCount: 1
           }
         ]
       }
