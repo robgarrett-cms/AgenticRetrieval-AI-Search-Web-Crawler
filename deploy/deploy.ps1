@@ -426,6 +426,16 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host ""
 Write-Host "[5/6] Waiting for Functions to Load" -ForegroundColor Yellow
 
+# Trigger a cold start so the FC1 app wakes up and registers its functions/keys.
+# Without this, the ARM polling loops below spin for minutes against a scaled-to-zero app.
+Write-Host "       Triggering cold start..." -ForegroundColor Gray
+try {
+    $null = Invoke-WebRequest -Uri "https://${funcAppName}.azurewebsites.net" `
+        -Method GET -TimeoutSec 60 -UseBasicParsing -ErrorAction SilentlyContinue
+} catch {
+    # Any response (even 4xx/5xx) means the app woke up -- swallow errors.
+}
+
 # Wait for functions to appear in the function list.
 # On redeploy, functions re-register quickly; use shorter ceiling/cadence.
 $funcMaxWait = if ($isRedeploy) { 60 } else { 180 }
