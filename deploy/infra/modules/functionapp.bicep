@@ -269,7 +269,8 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
           name: 'KB_RERANKER_THRESHOLD'
           // Quality floor on Knowledge Base reranker score (0.0-4.0).
           // Higher = fewer, higher-quality references returned. 0 disables the cap.
-          value: '2.0'
+          // 1.5 drops 'irrelevant' + 'barely related' while keeping the middle tier.
+          value: '1.5'
         }
         {
           name: 'COSMOS_ENDPOINT'

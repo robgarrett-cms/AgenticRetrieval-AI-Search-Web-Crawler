@@ -21,7 +21,7 @@
     "CHUNK_MAX_TOKENS": "512",
     "CHUNK_OVERLAP_TOKENS": "50",
     "REASONING_EFFORT": "low",
-    "KB_RERANKER_THRESHOLD": "2.0",
+    "KB_RERANKER_THRESHOLD": "1.5",
     "CRAWL_DOMAINS": "[\"https://example.com\"]",
     "CRAWL_MAX_DEPTH": "2",
     "CRAWL_DELAY_SECONDS": "1.0",

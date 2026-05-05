@@ -94,12 +94,16 @@ def query_knowledge_base(question: str) -> dict:
 
     # Reranker threshold acts as a quality floor (functional equivalent of
     # 'top N' for this Knowledge Base API — raising it returns fewer, higher-
-    # quality references). Score is on a 0.0–4.0 scale; 2.0 is a moderate cut.
+    # quality references). Score is on a 0.0–4.0 scale where:
+    #   4.0 = highly relevant, 3.0 = relevant, 2.0 = somewhat relevant,
+    #   1.0 = barely related, 0.0 = irrelevant.
+    # Default 1.5 drops 'irrelevant' + 'barely related' results while keeping
+    # the broader middle tier (avoids empty result sets on niche queries).
     # Configurable via KB_RERANKER_THRESHOLD env var. Set to 0 to disable.
     try:
-        reranker_threshold = float(os.environ.get("KB_RERANKER_THRESHOLD", "2.0"))
+        reranker_threshold = float(os.environ.get("KB_RERANKER_THRESHOLD", "1.5"))
     except ValueError:
-        reranker_threshold = 2.0
+        reranker_threshold = 1.5
 
     client = _get_kb_client()
 
