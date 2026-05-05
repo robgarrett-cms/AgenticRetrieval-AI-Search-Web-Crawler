@@ -24,7 +24,7 @@
   AI Search replica count. Default: 2 (minimum for query HA / read SLA). Increase for higher QPS.
 
 .PARAMETER SearchPartitionCount
-  AI Search partition count. Default: 1. Increase only when index storage / write throughput requires it.
+  AI Search partition count. Default: 2. Increase further only when index storage approaches the per-partition limit.
 
 .PARAMETER OpenAiSku
   Azure OpenAI SKU. Default: S0.
@@ -54,7 +54,7 @@ param(
     [string]$ProjectName = 'webcrawler',
     [string]$SearchSku = 'standard',
     [int]$SearchReplicaCount = 2,
-    [int]$SearchPartitionCount = 1,
+    [int]$SearchPartitionCount = 2,
     [string]$OpenAiSku = 'S0',
     [int]$EmbeddingCapacity = 200,
     [int]$GptCapacity = 200,
