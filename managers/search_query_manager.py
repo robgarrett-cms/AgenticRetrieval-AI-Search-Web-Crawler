@@ -92,7 +92,25 @@ def query_knowledge_base(question: str) -> dict:
     """
     knowledge_source_name = os.environ["KNOWLEDGE_SOURCE_NAME"]
 
+    # Reranker threshold acts as a quality floor (functional equivalent of
+    # 'top N' for this Knowledge Base API — raising it returns fewer, higher-
+    # quality references). Score is on a 0.0–4.0 scale; 2.0 is a moderate cut.
+    # Configurable via KB_RERANKER_THRESHOLD env var. Set to 0 to disable.
+    try:
+        reranker_threshold = float(os.environ.get("KB_RERANKER_THRESHOLD", "2.0"))
+    except ValueError:
+        reranker_threshold = 2.0
+
     client = _get_kb_client()
+
+    source_params = SearchIndexKnowledgeSourceParams(
+        knowledge_source_name=knowledge_source_name,
+        include_references=True,
+        include_reference_source_data=True,
+        always_query_source=True,
+    )
+    if reranker_threshold > 0:
+        source_params.reranker_threshold = reranker_threshold
 
     req = KnowledgeBaseRetrievalRequest(
         messages=[
@@ -101,14 +119,7 @@ def query_knowledge_base(question: str) -> dict:
                 content=[KnowledgeBaseMessageTextContent(text=question)],
             )
         ],
-        knowledge_source_params=[
-            SearchIndexKnowledgeSourceParams(
-                knowledge_source_name=knowledge_source_name,
-                include_references=True,
-                include_reference_source_data=True,
-                always_query_source=True,
-            )
-        ],
+        knowledge_source_params=[source_params],
         include_activity=True,
     )
 

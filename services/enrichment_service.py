@@ -97,15 +97,17 @@ def enrich_document(content: str) -> DocumentEnrichment:
     entities_locations = entities.get("locations", [])
     entities_regulations = entities.get("regulations", [])
 
-    # Concatenate narrative + propositions for richer summary
+    # Concatenate narrative + propositions for richer summary text.
+    # NOTE: We intentionally do NOT generate a separate summary_embedding any more —
+    # the Knowledge Source only declares text search_fields, and AI Search
+    # vectorizes the user question once and matches against the chunk-level
+    # `page_embedding` field. A document-level summary_embedding was duplicated
+    # across every chunk and added redundant vector-match cost on every query
+    # without contributing recall. Saves one AOAI call per document at index time.
     if propositions:
         combined_summary = summary + "\n\nKey Facts:\n" + "\n".join(propositions)
     else:
         combined_summary = summary
-
-    # Generate embedding for the combined summary
-    summary_embeddings = generate_embeddings([combined_summary])
-    summary_embedding = summary_embeddings[0]
 
     logger.info(
         "Document enriched",
@@ -122,7 +124,6 @@ def enrich_document(content: str) -> DocumentEnrichment:
     return DocumentEnrichment(
         summary=combined_summary,
         keywords=keywords,
-        summary_embedding=summary_embedding,
         propositions=propositions,
         entities_organizations=entities_organizations,
         entities_programs=entities_programs,

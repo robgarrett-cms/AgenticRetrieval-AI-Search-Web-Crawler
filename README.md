@@ -135,6 +135,7 @@ All settings are configured via application settings (environment variables). Se
 | `CHUNK_MAX_TOKENS` | No | `512` | Max tokens per chunk |
 | `CHUNK_OVERLAP_TOKENS` | No | `50` | Token overlap between chunks |
 | `REASONING_EFFORT` | No | `medium` | Knowledge base reasoning effort (minimal/low/medium) |
+| `KB_RERANKER_THRESHOLD` | No | `2.0` | Reranker score floor (0.0-4.0) on KB results — higher returns fewer, higher-quality references. Set `0` to disable. |
 | `INGESTION_SCHEDULE` | No | `0 0 */6 * * *` | NCRONTAB cron expression for automatic re-crawl (6-field: `{sec} {min} {hr} {day} {mon} {dow}`) |
 | `EMBEDDING_PARALLELISM` | No | `4` | Number of embedding batches dispatched in parallel per indexed page |
 | `QUEUE_SEND_PARALLELISM` | No | `8` | Worker count for parallel queue sends (kicks in above 32 messages) |

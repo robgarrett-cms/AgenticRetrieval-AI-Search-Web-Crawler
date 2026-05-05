@@ -16,10 +16,10 @@ param sku string
 @maxValue(12)
 param replicaCount int = 2
 
-@description('Partition count. Default 2 for higher write throughput and storage headroom; increase further only when index storage approaches the per-partition limit.')
+@description('Partition count. Default 1; increase only when index storage approaches the per-partition limit (Standard SKU = 25 GB/partition).')
 @minValue(1)
 @maxValue(12)
-param partitionCount int = 2
+param partitionCount int = 1
 
 resource searchService 'Microsoft.Search/searchServices@2024-06-01-preview' = {
   name: searchServiceName

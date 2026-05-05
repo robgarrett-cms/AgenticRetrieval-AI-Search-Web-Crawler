@@ -150,7 +150,6 @@ def process_markdown_to_index(content: str, source_file_name: str, run_id: str =
             "page_chunk": chunk.chunk_text,
             "page_embedding": embedding,
             "summary": enrichment.summary,
-            "summary_embedding": enrichment.summary_embedding,
             "keywords": enrichment.keywords,
             "source_url": chunk.source_url,
             "source_file_name": chunk.source_file_name,

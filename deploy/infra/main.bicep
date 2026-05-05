@@ -19,7 +19,7 @@ param searchReplicaCount int = 2
 @description('AI Search partition count.')
 @minValue(1)
 @maxValue(12)
-param searchPartitionCount int = 2
+param searchPartitionCount int = 1
 
 @description('Azure OpenAI SKU')
 param openAiSku string = 'S0'
