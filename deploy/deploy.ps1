@@ -656,6 +656,24 @@ if ($skipEventGrid) {
     }
 }
 
+# --- Assign developer / operator RBAC roles (Cosmos + Search) ---
+Write-Host ""
+Write-Host "[X] Assigning RBAC roles to signed-in user..." -ForegroundColor Cyan
+$rolesScript = Join-Path $PSScriptRoot '..\scripts\assign-roles.ps1'
+if (Test-Path $rolesScript) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    & $rolesScript -ResourceGroup $ResourceGroup
+    $rolesExit = $LASTEXITCODE
+    $sw.Stop()
+    if ($rolesExit -ne 0) {
+        Write-Host "       ! Role assignment script returned exit code $rolesExit (continuing)" -ForegroundColor Yellow
+    } else {
+        Write-Host "       + RBAC roles assigned ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+    }
+} else {
+    Write-Host "       - $rolesScript not found, skipping" -ForegroundColor Yellow
+}
+
 # --- Summary ---
 $totalSw.Stop()
 Write-Host ""
