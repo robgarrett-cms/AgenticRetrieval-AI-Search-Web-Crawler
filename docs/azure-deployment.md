@@ -67,6 +67,8 @@ cd C:\Projects\AgenticRetrieval-AI-Search-Web-Crawler\deploy
 | `-Location` | Yes | — | Azure region (e.g., `centralus`, `eastus2`) |
 | `-ProjectName` | No | `webcrawler` | Base name for all resources |
 | `-SearchSku` | No | `standard` | AI Search SKU (`basic`, `standard`, `standard2`) |
+| `-SearchReplicaCount` | No | `2` | AI Search replica count — minimum 2 for query high-availability and read SLA |
+| `-SearchPartitionCount` | No | `1` | AI Search partition count — increase only when index storage / write throughput requires it |
 | `-OpenAiSku` | No | `S0` | Azure OpenAI SKU |
 | `-EmbeddingCapacity` | No | `200` | Embedding model TPM (in thousands) — default 200K TPM |
 | `-GptCapacity` | No | `200` | GPT model TPM (in thousands) — default 200K TPM |

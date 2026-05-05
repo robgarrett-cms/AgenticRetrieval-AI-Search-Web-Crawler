@@ -11,6 +11,16 @@ param projectName string = 'webcrawler'
 @description('AI Search SKU')
 param searchSku string = 'standard'
 
+@description('AI Search replica count. Minimum 2 for query HA + read SLA.')
+@minValue(1)
+@maxValue(12)
+param searchReplicaCount int = 2
+
+@description('AI Search partition count.')
+@minValue(1)
+@maxValue(12)
+param searchPartitionCount int = 1
+
 @description('Azure OpenAI SKU')
 param openAiSku string = 'S0'
 
@@ -114,6 +124,8 @@ module search 'modules/search.bicep' = {
     location: location
     searchServiceName: searchServiceName
     sku: searchSku
+    replicaCount: searchReplicaCount
+    partitionCount: searchPartitionCount
   }
 }
 

@@ -20,6 +20,12 @@
 .PARAMETER SearchSku
   AI Search SKU. Default: standard.
 
+.PARAMETER SearchReplicaCount
+  AI Search replica count. Default: 2 (minimum for query HA / read SLA). Increase for higher QPS.
+
+.PARAMETER SearchPartitionCount
+  AI Search partition count. Default: 1. Increase only when index storage / write throughput requires it.
+
 .PARAMETER OpenAiSku
   Azure OpenAI SKU. Default: S0.
 
@@ -47,6 +53,8 @@ param(
     [Parameter(Mandatory)][string]$Location,
     [string]$ProjectName = 'webcrawler',
     [string]$SearchSku = 'standard',
+    [int]$SearchReplicaCount = 2,
+    [int]$SearchPartitionCount = 1,
     [string]$OpenAiSku = 'S0',
     [int]$EmbeddingCapacity = 200,
     [int]$GptCapacity = 200,
@@ -111,6 +119,8 @@ if ($WhatIf) {
             location=$Location `
             projectName=$ProjectName `
             searchSku=$SearchSku `
+            searchReplicaCount=$SearchReplicaCount `
+            searchPartitionCount=$SearchPartitionCount `
             openAiSku=$OpenAiSku `
             embeddingCapacity=$EmbeddingCapacity `
             gptCapacity=$GptCapacity `
@@ -169,7 +179,7 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 # Start deployment as a background job so we can poll operations
 $deployJob = Start-Job -ScriptBlock {
-    param($rg, $name, $file, $loc, $proj, $sSku, $oSku, $eCap, $gCap, $hSku, $eSkuN, $gSkuN, $sfx)
+    param($rg, $name, $file, $loc, $proj, $sSku, $sRep, $sPar, $oSku, $eCap, $gCap, $hSku, $eSkuN, $gSkuN, $sfx)
     az deployment group create `
         --resource-group $rg `
         --name $name `
@@ -178,6 +188,8 @@ $deployJob = Start-Job -ScriptBlock {
             location=$loc `
             projectName=$proj `
             searchSku=$sSku `
+            searchReplicaCount=$sRep `
+            searchPartitionCount=$sPar `
             openAiSku=$oSku `
             embeddingCapacity=$eCap `
             gptCapacity=$gCap `
@@ -186,7 +198,7 @@ $deployJob = Start-Job -ScriptBlock {
             gptSkuName=$gSkuN `
             suffix=$sfx `
         --output json
-} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku, $EmbeddingSkuName, $GptSkuName, $Suffix
+} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $SearchReplicaCount, $SearchPartitionCount, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku, $EmbeddingSkuName, $GptSkuName, $Suffix
 
 # Poll deployment operations for live per-resource status
 $seen = @{}
