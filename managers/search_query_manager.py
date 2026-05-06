@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 import threading
 
 from azure.core.exceptions import HttpResponseError
@@ -22,6 +23,10 @@ logger = logging.getLogger(__name__)
 _credential = DefaultAzureCredential()
 
 _cb = circuit_breaker("search-kb-retrieval", failure_threshold=5, cooldown_seconds=60)
+
+# Pattern emitted by the Knowledge Base in `answer` text. Compiled once at
+# module load — substitution is ~50 µs per response (no I/O, no extra LLM call).
+_REF_ID_PATTERN = re.compile(r"\[ref_id:(\d+)\]")
 
 # Cached KnowledgeBaseRetrievalClient (thread-safe, lazy init).
 # The Azure SDK clients are thread-safe and intended to be reused across
@@ -142,6 +147,88 @@ def query_knowledge_base(question: str) -> dict:
     # Extract activity
     activity = [act.as_dict() for act in result.activity] if result.activity else []
 
-    logger.info("Knowledge base query complete", extra={"question_length": len(question), "has_answer": bool(answer_parts)})
+    # Build a citation-formatted answer (deterministic regex post-processing — no
+    # extra LLM call, ~50 µs per response). Replaces [ref_id:N] markers with
+    # 1-indexed [k] citations and appends a "### Related Links (k)" section.
+    formatted_answer, citations = _format_answer_with_citations(answer, references)
 
-    return {"answer": answer, "references": references, "activity": activity}
+    logger.info(
+        "Knowledge base query complete",
+        extra={
+            "question_length": len(question),
+            "has_answer": bool(answer_parts),
+            "citation_count": len(citations),
+        },
+    )
+
+    return {
+        "answer": answer,                  # original KB output (with [ref_id:N] markers) — kept for back-compat
+        "formatted_answer": formatted_answer,  # markdown-ready, [k] markers + Related Links
+        "citations": citations,            # ordered list of {index, url} for clients that prefer structured data
+        "references": references,
+        "activity": activity,
+    }
+
+
+def _format_answer_with_citations(answer: str, references: list[dict]) -> tuple[str, list[dict]]:
+    """Replace ``[ref_id:N]`` markers in *answer* with 1-indexed ``[k]`` citations
+    and append a ``### Related Links (k)`` markdown section.
+
+    Pure string transformation — no I/O, no LLM call. Idempotent: duplicate
+    ``[ref_id:N]`` markers map to the same ``[k]`` (URL-deduplicated).
+
+    Returns ``(formatted_answer, citations)`` where ``citations`` is a list
+    of ``{"index": int, "url": str}`` in citation order.
+
+    If *answer* contains no ``[ref_id:N]`` markers, returns the answer unchanged
+    and an empty citations list (no Related Links section appended).
+    """
+    if not answer or not references:
+        return answer, []
+
+    # Build O(1) ref_id -> source_url lookup. KB IDs are stringified ints.
+    ref_url_by_id: dict[str, str] = {}
+    for ref in references:
+        ref_id = ref.get("id")
+        if ref_id is None:
+            continue
+        source_data = ref.get("source_data") or {}
+        url = source_data.get("source_url") or ""
+        if url:
+            ref_url_by_id[str(ref_id)] = url
+
+    if not ref_url_by_id:
+        return answer, []
+
+    # Map each unique URL to a 1-indexed citation number, in order of first
+    # appearance in the answer text. Identical URLs collapse to the same number.
+    url_to_citation: dict[str, int] = {}
+    citations: list[dict] = []
+
+    def _replace(match: re.Match) -> str:
+        ref_id = match.group(1)
+        url = ref_url_by_id.get(ref_id)
+        if not url:
+            # Unknown ref_id — leave the original marker intact rather than dropping context.
+            return match.group(0)
+        idx = url_to_citation.get(url)
+        if idx is None:
+            idx = len(url_to_citation) + 1
+            url_to_citation[url] = idx
+            citations.append({"index": idx, "url": url})
+        return f"[{idx}]"
+
+    rewritten = _REF_ID_PATTERN.sub(_replace, answer)
+
+    if not citations:
+        return rewritten, []
+
+    # Append the Related Links section.
+    link_lines = [f"Link {c['index']}: {c['url']}" for c in citations]
+    formatted = (
+        rewritten
+        + "\n\n---\n\n"
+        + f"### Related Links ({len(citations)})\n"
+        + "\n".join(link_lines)
+    )
+    return formatted, citations
