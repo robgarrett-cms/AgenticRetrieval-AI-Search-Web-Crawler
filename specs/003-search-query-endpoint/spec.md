@@ -90,6 +90,7 @@ When a user sends a malformed request (missing question field, empty body, non-J
 - The existing `search_query_manager.py` in `managers/` provides the `query_knowledge_base()` function that handles the Agentic Retrieval SDK interaction.
 - The HTTP endpoint is added to the same Azure Function app as the existing blob-triggered functions.
 - No authentication on the HTTP endpoint itself for initial implementation (function-level auth key provided by Azure Functions runtime).
+- A companion CLI script `scripts/ask.ps1` is provided as a developer convenience for invoking `/api/search` from the command line. It auto-resolves the deployed function app + function key from the resource group, posts the question, and prints `formatted_answer` plus the Related Links section.
 
 ## Success Criteria *(mandatory)*
 

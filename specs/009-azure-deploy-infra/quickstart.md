@@ -75,13 +75,21 @@ az search service show --name srch-webcrawler --resource-group rg-webcrawler --q
 az role assignment list --resource-group rg-webcrawler --output table
 ```
 
+> **Cosmos DB data-plane note**: Standard Azure RBAC roles do **not** grant access to Cosmos data. The `deploy.ps1` script invokes `scripts/assign-roles.ps1` automatically to assign the **Cosmos DB Built-in Data Contributor** (data-plane) and the **Search Service Contributor** + **Search Index Data Contributor** roles to the signed-in user. To re-run this step manually (e.g., for a different developer):
+>
+> ```powershell
+> .\scripts\assign-roles.ps1 -ResourceGroup rg-webcrawler
+> ```
+>
+> The script is idempotent — it skips role assignments that already exist.
+
 ### Step 4: Verify Function App functions
 
 ```powershell
 az functionapp function list --name func-webcrawler --resource-group rg-webcrawler --output table
 ```
 
-Should show: UrlToMarkdown, ProcessSingleUrl, MarkdownToSearchIndex, SearchQuery
+Should show: UrlToMarkdown, ProcessSingleUrl, MarkdownToSearchIndex, SearchQuery, ScheduledIngestion, Ping, WarmUp
 
 ### Step 5: Test SearchQuery endpoint
 
