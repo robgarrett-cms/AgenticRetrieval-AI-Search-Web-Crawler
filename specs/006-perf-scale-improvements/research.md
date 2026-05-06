@@ -66,17 +66,18 @@
 
 **Question**: What are the correct semantics and payload limits for pushing documents to Azure AI Search?
 
-**Decision**: Use `merge_or_upload_documents` (upsert) instead of `upload_documents`, batch into groups of 100, wire `on_error` callback to `SearchIndexingBufferedSender`.
+**Decision**: Use the **cached `SearchClient.merge_or_upload_documents`** (upsert) instead of `upload_documents`, batched in groups of 100. Iterate the returned per-document results to count failures.
+
+> **Update (perf/singleton-clients-and-warmup, 2026-05)**: The original decision used `SearchIndexingBufferedSender` with an `on_error` callback. The buffered sender is designed for streaming over time and spins up its own thread-pool + buffering machinery per `with` block. Because we already pre-batch to 100-doc groups, opening a fresh sender per batch is pure overhead. Switched to `client.merge_or_upload_documents(documents=batch)` on the **module-level cached `SearchClient`** singleton — eliminates per-batch thread-pool startup and TLS handshake (~100–300 ms saved per indexed page). Failure count is derived from `not r.succeeded` over the returned `IndexingResult` list. The `summary_embedding` field was also removed in the same change-set.
 
 **Rationale**:
 - `merge_or_upload_documents` provides true upsert: creates new documents, updates existing ones. `upload_documents` only creates — it will fail or overwrite depending on SDK version, and doesn't merge fields.
-- Azure Search has a 16MB request payload limit. Each document with two 3072-dim float vectors (page_embedding + summary_embedding) is ~50KB. Batch of 100 = ~5MB, well under the limit.
-- `SearchIndexingBufferedSender.on_error` must be passed as a constructor parameter — defining the function but not passing it is a no-op.
-- `SearchIndexingBufferedSender` handles internal batching and flushing, but we still batch our input to control memory usage for very large documents.
+- Azure Search has a 16MB request payload limit. Each document with one 3072-dim float vector (`page_embedding`) is ~25KB. Batch of 100 ≈ 2.5MB, well under the limit. (Was ~5MB when `summary_embedding` was also present.)
+- The cached `SearchClient` singleton preserves the HTTPS connection pool and bearer-token cache across batches and across function invocations — see Functions [Static clients](https://learn.microsoft.com/azure/azure-functions/manage-connections#static-clients) guidance.
 
 **Alternatives considered**:
-- **Batch size of 1000**: Azure Search allows up to 1000 documents per batch, but 1000 × 50KB = 50MB — exceeds the 16MB limit when vectors are included.
-- **Direct `SearchClient.index_documents` without buffered sender**: Simpler but no built-in error tracking or auto-batching.
+- **Batch size of 1000**: Azure Search allows up to 1000 documents per batch, but at 25KB/doc = 25MB — exceeds the 16MB limit.
+- **`SearchIndexingBufferedSender`**: Original choice. Suited for long-running streaming scenarios; overkill for one-shot pre-chunked batches and was creating a new thread pool per `with` block.
 
 ---
 
