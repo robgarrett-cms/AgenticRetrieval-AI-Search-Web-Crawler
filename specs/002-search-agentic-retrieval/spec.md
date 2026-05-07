@@ -78,6 +78,13 @@ After markdown files have been indexed, a user can query the knowledge base usin
 - **FR-008**: A setup script MUST create or update a knowledge base configured for answer synthesis using an Azure OpenAI GPT model.
 - **FR-009**: System MUST authenticate to Azure AI Search and Azure OpenAI using Managed Identity / DefaultAzureCredential.
 - **FR-010**: System MUST log each document push outcome (success/failure, document count, source file).
+- **FR-011**: The Knowledge Base `answerInstructions` MUST require the synthesized answer to be formatted as well-formed markdown:
+  - Multiple paragraphs separated by blank lines (no single wall-of-text block); each paragraph covers one coherent idea
+  - When the source content presents information as a list (bulleted, numbered, comma-separated enumerations of items, steps, features, requirements, services), the answer MUST reproduce it as a markdown bulleted list (`- ` prefix); do NOT flatten lists into prose
+  - Ordered sequences (steps, phases, ranked items) MUST use a numbered list (`1. `, `2. `, ...)
+  - Tabular or comparison data MUST be reproduced as a markdown table
+  - `###` headings MAY be used to separate clearly distinct sub-topics in long answers, but MUST NOT be over-used
+  - Inline citations MUST be placed at the end of the relevant sentence or list item, not as a separate trailing block
 
 ### Key Entities
 

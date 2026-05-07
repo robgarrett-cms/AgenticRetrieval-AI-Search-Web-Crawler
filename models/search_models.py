@@ -32,7 +32,6 @@ class SearchDocument(BaseModel):
     page_chunk: str
     page_embedding: list[float]
     summary: str
-    summary_embedding: list[float]
     keywords: list[str]
     source_url: str
     source_file_name: str
@@ -44,7 +43,6 @@ class DocumentEnrichment(BaseModel):
 
     summary: str
     keywords: list[str]
-    summary_embedding: list[float]
     propositions: list[str] = []
     entities_organizations: list[str] = []
     entities_programs: list[str] = []

@@ -119,15 +119,17 @@ Azure SDK clients (BlobServiceClient, SearchIndexClient, AzureOpenAI) are instan
 - **FR-003**: Failed URL processing MUST be retried up to 3 times (via `maxDequeueCount`); after 3 failures, the message MUST be moved to a poison queue.
 - **FR-004**: The `ensure_search_resources()` function MUST use a thread-safe locking mechanism to prevent redundant resource provisioning when called concurrently.
 - **FR-005**: The `_knowledge_source_exists` and `_knowledge_base_exists` functions MUST only catch `ResourceNotFoundError`, not all exceptions.
-- **FR-006**: All Azure OpenAI API calls (GPT enrichment, embedding generation) MUST retry on `RateLimitError` and `APITimeoutError` with exponential backoff.
+- **FR-006**: All Azure OpenAI API calls (GPT enrichment, embedding generation) MUST retry on `RateLimitError` and `APITimeoutError` with exponential backoff. The Azure OpenAI SDK clients MUST be constructed with `max_retries=0` (tenacity is the sole retry owner; SDK-level retries would compound with tenacity into 15-24 actual API calls per failure). Embedding clients MUST set an explicit `timeout=60.0`; enrichment clients MUST set `timeout=120.0`.
 - **FR-007**: The `ensure_search_resources()` call MUST retry on transient `HttpResponseError` from Azure Search.
-- **FR-008**: Embedding generation MUST batch texts into groups of 16 before sending to the API.
+- **FR-008**: Embedding generation MUST batch texts into groups of 16 before sending to the API. Batches MUST be dispatched concurrently via a thread pool (default 4 workers, configurable via `EMBEDDING_PARALLELISM` env var). Order of returned embeddings MUST align positionally with input texts.
 - **FR-009**: Document push to Azure AI Search MUST use `merge_or_upload_documents` (upsert semantics), not `upload_documents`.
-- **FR-010**: The `on_error` callback MUST be wired to `SearchIndexingBufferedSender` so that push failures are tracked.
+- **FR-010**: Document push MUST go through the **module-level cached `SearchClient` singleton** (not a per-batch `SearchIndexingBufferedSender`). Failure counts MUST be derived from the `IndexingResult` list returned by `merge_or_upload_documents` (count entries where `not r.succeeded`).
 - **FR-011**: Document push MUST batch documents into groups of 100 to stay within Azure Search payload limits.
-- **FR-012**: Azure SDK clients (`BlobServiceClient`, `SearchIndexClient`, `AzureOpenAI`) MUST be cached at module level for reuse across invocations.
-- **FR-013**: Content truncation for GPT enrichment MUST use token-based measurement (tiktoken), not character-based.
-- **FR-014**: `host.json` MUST cap blob trigger parallelism (`maxDegreeOfParallelism: 5`) and queue trigger batch size (`batchSize: 1`).
+- **FR-012**: All Azure SDK clients MUST be constructed once per worker process and cached at module level via thread-safe double-checked locking, per the Azure Functions [Static clients](https://learn.microsoft.com/azure/azure-functions/manage-connections#static-clients) guidance. The cached singletons are: `KnowledgeBaseRetrievalClient` (search query), `SearchClient` (push/query/delete), `SearchIndexClient` (resource provisioning), `BlobServiceClient`, `QueueClient`, `AzureOpenAI` (embeddings), `AzureOpenAI` (enrichment), `CosmosClient`, and `httpx.Client` (web crawl).
+- **FR-013**: Content truncation for GPT enrichment MUST use token-based measurement (tiktoken, `cl100k_base` encoder cached at module load), not character-based.
+- **FR-014**: `host.json` MUST cap blob trigger parallelism (`maxDegreeOfParallelism: 2`) and queue trigger batch size (`batchSize: 2`) to keep AOAI calls within rate limits.
+- **FR-015**: The indexing pipeline MUST chunk first (local CPU; fast), then run document-level enrichment (`enrich_document`) and chunk embedding (`generate_embeddings`) **concurrently** via a 2-worker `ThreadPoolExecutor`. Both branches MUST succeed before document push; if either fails, the function MUST abort with structured step-log telemetry.
+- **FR-016**: Storage Queue sends in `enqueue_url_messages` MUST run sequentially below 32 messages (avoid thread-pool overhead) and in parallel above (default 8 workers, configurable via `QUEUE_SEND_PARALLELISM` env var).
 
 ### Key Entities
 

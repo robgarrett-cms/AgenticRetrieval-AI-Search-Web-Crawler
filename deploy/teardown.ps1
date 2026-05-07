@@ -12,7 +12,7 @@
   Azure resource group to delete.
 
 .EXAMPLE
-  .\teardown.ps1 -ResourceGroup nidambi-cms-website
+  .\teardown.ps1 -ResourceGroup <rgname>
 #>
 [CmdletBinding()]
 param(

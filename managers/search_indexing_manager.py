@@ -2,6 +2,7 @@
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from azure.core.exceptions import HttpResponseError
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
@@ -57,33 +58,10 @@ def process_markdown_to_index(content: str, source_file_name: str, run_id: str =
 
     step_logs: dict = {}
 
-    # Generate document-level enrichments (summary + keywords + summary embedding)
-    enrich_start = time.time()
-    try:
-        enrichment = enrich_document(content)
-        enrich_time = round(time.time() - enrich_start, 2)
-        step_logs["enrichment"] = {
-            "status": "success",
-            "processing_time_s": enrich_time,
-            "summary_length": len(enrichment.summary),
-            "keyword_count": len(enrichment.keywords),
-            "proposition_count": len(enrichment.propositions),
-            "entity_org_count": len(enrichment.entities_organizations),
-            "entity_program_count": len(enrichment.entities_programs),
-            "entity_date_count": len(enrichment.entities_dates),
-        }
-    except Exception as exc:
-        enrich_time = round(time.time() - enrich_start, 2)
-        step_logs["enrichment"] = {"status": "failed", "processing_time_s": enrich_time, "error": str(exc)}
-        logger.error(
-            "Document enrichment failed — aborting indexing",
-            exc_info=True,
-            extra={"source_file_name": source_file_name, "error": str(exc), "error_type": type(exc).__name__},
-        )
-        # Return a partial result so the caller can still log the failure with step details
-        return _build_result(source_file_name, start_time, 0, 0, 0, step_logs)
-
-    # Chunk the markdown
+    # ── Step 1: Chunk (local CPU, fast) ──
+    # Done first because both enrichment and embedding can be kicked off in
+    # parallel after this — enrichment doesn't need chunks (uses raw content),
+    # but we want chunk_texts ready so embedding can start immediately.
     chunk_start = time.time()
     chunks = chunk_markdown(content, source_url, source_file_name)
     chunk_time = round(time.time() - chunk_start, 2)
@@ -94,22 +72,70 @@ def process_markdown_to_index(content: str, source_file_name: str, run_id: str =
         return _build_result(source_file_name, start_time, 0, 0, 0, step_logs)
     step_logs["chunking"] = {"status": "success", "processing_time_s": chunk_time, "chunk_count": len(chunks), "total_tokens": total_tokens}
 
-    # Generate chunk embeddings
-    embed_start = time.time()
-    try:
-        chunk_texts = [c.chunk_text for c in chunks]
-        embeddings = generate_embeddings(chunk_texts)
-        embed_time = round(time.time() - embed_start, 2)
+    chunk_texts = [c.chunk_text for c in chunks]
+
+    # ── Step 2: Run enrichment + chunk embedding in parallel ──
+    # Both are independent I/O-bound calls to Azure OpenAI; running them
+    # concurrently saves ~the smaller of the two on every indexed page
+    # (typically ~1-3s of embedding time on top of ~5-15s of enrichment).
+    enrich_start = embed_start = time.time()
+    enrichment = None
+    embeddings: list[list[float]] = []
+    enrich_exc: Exception | None = None
+    embed_exc: Exception | None = None
+
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="indexing") as pool:
+        enrich_future = pool.submit(enrich_document, content)
+        embed_future = pool.submit(generate_embeddings, chunk_texts)
+
+        try:
+            enrichment = enrich_future.result()
+        except Exception as exc:  # noqa: BLE001
+            enrich_exc = exc
+        try:
+            embeddings = embed_future.result()
+        except Exception as exc:  # noqa: BLE001
+            embed_exc = exc
+
+    enrich_time = round(time.time() - enrich_start, 2)
+    embed_time = round(time.time() - embed_start, 2)
+
+    # Record enrichment step status
+    if enrich_exc is None and enrichment is not None:
+        step_logs["enrichment"] = {
+            "status": "success",
+            "processing_time_s": enrich_time,
+            "summary_length": len(enrichment.summary),
+            "keyword_count": len(enrichment.keywords),
+            "proposition_count": len(enrichment.propositions),
+            "entity_org_count": len(enrichment.entities_organizations),
+            "entity_program_count": len(enrichment.entities_programs),
+            "entity_date_count": len(enrichment.entities_dates),
+        }
+    else:
+        step_logs["enrichment"] = {"status": "failed", "processing_time_s": enrich_time, "error": str(enrich_exc)}
+        logger.error(
+            "Document enrichment failed — aborting indexing",
+            exc_info=enrich_exc,
+            extra={"source_file_name": source_file_name, "error": str(enrich_exc), "error_type": type(enrich_exc).__name__ if enrich_exc else ""},
+        )
+
+    # Record embedding step status
+    if embed_exc is None:
         batch_count = (len(chunk_texts) + 15) // 16  # 16 per batch
         step_logs["embedding"] = {"status": "success", "processing_time_s": embed_time, "chunk_count": len(embeddings), "batch_count": batch_count}
-    except Exception as exc:
-        embed_time = round(time.time() - embed_start, 2)
-        step_logs["embedding"] = {"status": "failed", "processing_time_s": embed_time, "error": str(exc)}
+    else:
+        step_logs["embedding"] = {"status": "failed", "processing_time_s": embed_time, "error": str(embed_exc)}
         logger.error(
             "Embedding generation failed — aborting indexing",
-            exc_info=True,
-            extra={"source_file_name": source_file_name, "error": str(exc), "error_type": type(exc).__name__},
+            exc_info=embed_exc,
+            extra={"source_file_name": source_file_name, "error": str(embed_exc), "error_type": type(embed_exc).__name__},
         )
+
+    # If either parallel step failed, abort with whatever step_logs we collected.
+    if enrich_exc is not None:
+        return _build_result(source_file_name, start_time, 0, 0, 0, step_logs)
+    if embed_exc is not None:
         return _build_result(source_file_name, start_time, len(chunks), 0, 0, step_logs)
 
     # Ensure search resources exist (thread-safe, with retry for transient errors)
@@ -124,7 +150,6 @@ def process_markdown_to_index(content: str, source_file_name: str, run_id: str =
             "page_chunk": chunk.chunk_text,
             "page_embedding": embedding,
             "summary": enrichment.summary,
-            "summary_embedding": enrichment.summary_embedding,
             "keywords": enrichment.keywords,
             "source_url": chunk.source_url,
             "source_file_name": chunk.source_file_name,

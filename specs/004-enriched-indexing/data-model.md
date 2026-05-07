@@ -3,6 +3,8 @@
 **Feature**: 004-enriched-indexing  
 **Date**: 2026-03-18
 
+> **Update (perf/singleton-clients-and-warmup, 2026-05-05)**: The `summary_embedding` field was **removed** from `SearchDocument`, `DocumentEnrichment`, and the index schema. The Knowledge Source declares only text `search_fields`; the document-level summary embedding was identical across every chunk in a doc, double-counted vector match cost on every query, and contributed no recall. The `summary` text field (and its semantic-config + scoring-profile entries) is retained.
+
 ## Updated Entities
 
 ### SearchDocument (updated)
@@ -13,7 +15,6 @@
 | `page_chunk` | `str` | existing | Markdown text of the chunk |
 | `page_embedding` | `list[float]` | existing | 3072-dim vector for the chunk |
 | `summary` | `str` | **NEW** | GPT-generated summary of the full document |
-| `summary_embedding` | `list[float]` | **NEW** | 3072-dim vector for the summary |
 | `keywords` | `list[str]` | **NEW** | Extracted keyphrases |
 | `source_url` | `str` | existing | Original crawled URL |
 | `source_file_name` | `str` | existing | Markdown blob name |
@@ -27,7 +28,6 @@ Intermediate result from the enrichment service, passed to the document builder.
 |-------|------|-------------|
 | `summary` | `str` | GPT-generated summary of the full markdown |
 | `keywords` | `list[str]` | Extracted keyphrases |
-| `summary_embedding` | `list[float]` | 3072-dim vector for the summary |
 
 ## Processing Flow
 
@@ -35,22 +35,20 @@ Intermediate result from the enrichment service, passed to the document builder.
 Markdown Content
     │
     ▼
-Generate Summary + Extract Keywords (single GPT call)
+Chunk Markdown → list[MarkdownChunk]                       (local CPU; fast)
     │
     ▼
-Generate Summary Embedding (embedding API call)
+  ╔═════════════════════════════════╗
+  ║ Run concurrently (ThreadPoolExecutor, 2 workers): ║
+  ║   - Generate Summary + Keywords (GPT call)        ║
+  ║   - Generate Chunk Embeddings (parallel 16-batch) ║
+  ╚═════════════════════════════════╝
     │
     ▼
-Chunk Markdown → list[MarkdownChunk]
+Build SearchDocuments (each chunk + summary + keywords + per-chunk embedding)
     │
     ▼
-Generate Chunk Embeddings (embedding API call for all chunks)
-    │
-    ▼
-Build SearchDocuments (each chunk + summary + summary_embedding + keywords)
-    │
-    ▼
-Push to Index
+Push to Index (cached SearchClient.merge_or_upload_documents, 100/batch)
 ```
 
 ## Index Schema Changes
@@ -79,10 +77,12 @@ text_weights:
 ### Vector Search
 
 ```
-Before:
-  page_embedding → hnsw_profile (3072-dim)
+Before (003):  page_embedding → hnsw_profile (3072-dim)
 
-After:
-  page_embedding → hnsw_profile (3072-dim)
+After (004 original):
+  page_embedding    → hnsw_profile (3072-dim)
   summary_embedding → hnsw_profile (3072-dim)  ← shares same profile
+
+After (perf/singleton-clients-and-warmup):
+  page_embedding → hnsw_profile (3072-dim)     ← only chunk-level vector retained
 ```

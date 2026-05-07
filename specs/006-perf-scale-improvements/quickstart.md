@@ -136,8 +136,11 @@ The `host.json` now includes:
 | No retry on AOAI/Search API calls | Exponential backoff retry (tenacity) on all external API calls |
 | `_resources_verified` flag without lock | Double-checked locking with `threading.Lock` |
 | `upload_documents` (not upsert) | `merge_or_upload_documents` (true upsert) |
-| `on_error` callback defined but not wired | `on_error` passed to `SearchIndexingBufferedSender` constructor |
-| All embeddings in one API call | Batched (16 per request) |
-| All documents pushed in one call | Batched (100 per request) |
-| New client created per invocation | Clients cached at module level |
-| Char-based content truncation | Token-based truncation (tiktoken) |
+| `on_error` callback defined but not wired | Failure count derived from `IndexingResult` list returned by cached `SearchClient.merge_or_upload_documents` |
+| All embeddings in one API call | Batched (16 per request); batches dispatched in parallel (default 4 workers) |
+| All documents pushed in one call | Batched (100 per request) via cached `SearchClient` |
+| New client created per invocation | All Azure SDK clients are module-level singletons |
+| Char-based content truncation | Token-based truncation (tiktoken; encoder cached at module load) |
+| `summary_embedding` field on every chunk | Removed — chunk-level `page_embedding` is sufficient for KB retrieval |
+| Sequential enrich → chunk → embed → push | Chunk first; then `enrich` ‖ `embed` concurrently; then push |
+| AOAI SDK auto-retries (compounds with tenacity) | `max_retries=0` on AOAI clients; tenacity is the sole retry owner |

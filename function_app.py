@@ -12,7 +12,7 @@ import os
 import azure.functions as func
 
 from managers.search_indexing_manager import process_markdown_to_index
-from managers.search_query_manager import query_knowledge_base
+from managers.search_query_manager import query_knowledge_base, warm_kb_client
 from managers.url_processing_manager import process_single_url
 from managers.domain_crawl_manager import parse_crawl_config, run_crawl
 from models import ProcessingError
@@ -305,6 +305,48 @@ def search_query(req: func.HttpRequest, context: func.Context) -> func.HttpRespo
     )
 
 
+@app.function_name("Ping")
+@app.route(route="ping", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
+def ping(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """HTTP GET /api/ping — lightweight keep-alive probe.
+
+    Hit this endpoint from an external uptime monitor (Azure Monitor
+    availability test, healthcheck, cron, etc.) to:
+      * Keep the Functions Python worker warm (avoid cold start on /api/search)
+      * Prime the cached KnowledgeBaseRetrievalClient HTTPS pool to AI Search
+      * Optionally verify the search index is reachable (`?check=search`)
+
+    Does NOT call the LLM — costs no tokens. Skips Cosmos logging.
+    Always returns 200 OK with a small JSON status body so liveness
+    probes can rely on the status code; downstream errors are surfaced
+    in the body but do not fail the probe.
+    """
+    start_time = time.time()
+    body: dict = {"status": "ok", "service": "agentic-retrieval"}
+
+    # Always warm the KB client (cheap once initialized).
+    try:
+        body["kb"] = warm_kb_client()
+    except Exception as exc:
+        body["kb"] = {"status": "error", "error": str(exc)}
+
+    # Optional deeper probe — verify the search index is reachable.
+    # Disabled by default to keep probes fast and cheap.
+    if (req.params.get("check") or "").lower() == "search":
+        try:
+            body["search_doc_count"] = get_search_doc_count()
+        except Exception as exc:
+            body["search_doc_count_error"] = str(exc)
+
+    body["latency_ms"] = round((time.time() - start_time) * 1000, 1)
+    return func.HttpResponse(
+        json.dumps(body),
+        status_code=200,
+        mimetype="application/json",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
 @app.function_name("DomainCrawl")
 @app.route(route="crawl", methods=["POST"], auth_level=func.AuthLevel.FUNCTION)
 def domain_crawl(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
@@ -366,6 +408,28 @@ def domain_crawl(req: func.HttpRequest, context: func.Context) -> func.HttpRespo
     )
 
 
+@app.function_name("WarmUp")
+@app.warm_up_trigger(arg_name="warmupContext")
+def warmup(warmupContext) -> None:  # pragma: no cover - infra hook
+    """Native Functions warmup trigger (Premium / Flex Consumption only).
+
+    Fires once per new instance during scale-out, before any user traffic
+    is routed. Pre-creates the cached SDK clients so the first /api/search
+    on the new instance does NOT pay the cold TLS + token-acquisition cost.
+
+    No-op on Consumption (Y1) plans — the runtime simply ignores the
+    binding. See https://learn.microsoft.com/azure/azure-functions/functions-bindings-warmup
+    """
+    try:
+        warm_kb_client()
+        # Touch search index client so its connection pool is also primed.
+        try:
+            get_search_doc_count()
+        except Exception:
+            pass
+        logger.info("WarmUp trigger: SDK clients pre-initialized")
+    except Exception as exc:
+        logger.warning("WarmUp trigger failed: %s", exc)
 @app.function_name("ScheduledIngestion")
 @app.timer_trigger(arg_name="mytimer", schedule="%INGESTION_SCHEDULE%")
 def scheduled_ingestion(mytimer: func.TimerRequest, context: func.Context) -> None:

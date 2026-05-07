@@ -109,11 +109,13 @@
 
 ### Implementation for User Story 4
 
-- [ ] T028 [US4] Wire `on_error` callback in services/search_indexer.py — pass `on_error=on_error` to `SearchIndexingBufferedSender()` constructor
-- [ ] T029 [US4] Change `sender.upload_documents()` to `sender.merge_or_upload_documents()` in services/search_indexer.py
-- [ ] T030 [US4] Add `_PUSH_BATCH_SIZE = 100` constant and `_push_batch()` helper function in services/search_indexer.py — accept a batch, endpoint, index_name; use `SearchIndexingBufferedSender` with `on_error` and `merge_or_upload_documents`
-- [ ] T031 [US4] Add tenacity retry decorator to `_push_batch()` in services/search_indexer.py — retry on `HttpResponseError` (3 attempts, 2-30s backoff)
-- [ ] T032 [US4] Refactor `push_documents()` in services/search_indexer.py — split documents into batches of 100, call `_push_batch()` per batch, aggregate success/failure counts
+> **Note (perf/singleton-clients-and-warmup)**: Tasks below originally targeted `SearchIndexingBufferedSender` with an `on_error` callback. The implementation later switched to the cached `SearchClient.merge_or_upload_documents` directly (eliminates per-batch thread-pool spin-up). T028/T030 retained for history; their effective implementation is in `_push_batch(batch)` using `_get_search_client()`.
+
+- [x] T028 [US4] ~~Wire `on_error` callback to `SearchIndexingBufferedSender`~~ → Superseded: derive `failure_count` from `not r.succeeded` over the `IndexingResult` list returned by `SearchClient.merge_or_upload_documents`
+- [x] T029 [US4] Change `sender.upload_documents()` to `sender.merge_or_upload_documents()` in services/search_indexer.py
+- [x] T030 [US4] Add `_PUSH_BATCH_SIZE = 100` constant and `_push_batch(batch)` helper in services/search_indexer.py — uses the cached `SearchClient` singleton (`_get_search_client()`); calls `client.merge_or_upload_documents(documents=batch)`
+- [x] T031 [US4] Add tenacity retry decorator to `_push_batch()` in services/search_indexer.py — retry on transient `HttpResponseError` (429/5xx) (3 attempts, 2-30s backoff)
+- [x] T032 [US4] Refactor `push_documents()` in services/search_indexer.py — split documents into batches of 100, call `_push_batch()` per batch, aggregate success/failure counts
 
 **Checkpoint**: Document push uses correct upsert method, error tracking works, payloads batched at 100 docs.
 

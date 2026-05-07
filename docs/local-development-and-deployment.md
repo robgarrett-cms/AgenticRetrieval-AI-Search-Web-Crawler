@@ -112,7 +112,7 @@ az search service update \
 func host start
 ```
 
-You should see five functions registered:
+You should see six functions plus the warmup trigger registered:
 
 ```text
 Functions:
@@ -121,6 +121,8 @@ Functions:
     MarkdownToSearchIndex: blobTrigger
     SearchQuery: [POST] http://localhost:7071/api/search
     ScheduledIngestion: timerTrigger
+    Ping: [GET] http://localhost:7071/api/ping
+    WarmUp: warmupTrigger    # no-op locally; only fires on Flex/Premium scale-out
 ```
 
 > **`INGESTION_SCHEDULE`**: Controls the automatic re-crawl schedule using 6-field NCRONTAB format: `{second} {minute} {hour} {day} {month} {day-of-week}`. Default is `0 0 */6 * * *` (every 6 hours). Common examples: `0 0 * * * *` (hourly), `0 0 0 * * *` (daily at midnight UTC), `0 */30 * * * *` (every 30 minutes).
@@ -173,6 +175,13 @@ Create a subscription on your storage account for markdown-output indexing:
    curl -X POST http://localhost:7071/api/search \
      -H "Content-Type: application/json" \
      -d '{"question": "What does this content cover?"}'
+   ```
+
+4. Verify the keep-alive ping (anonymous, no key needed):
+
+   ```bash
+   curl -s http://localhost:7071/api/ping
+   curl -s "http://localhost:7071/api/ping?check=search"   # also touches AI Search
    ```
 
 ### Step 10. Clean up local Event Grid subscriptions

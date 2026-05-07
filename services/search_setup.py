@@ -139,7 +139,6 @@ def ensure_search_resources() -> None:
                     SearchField(name="page_chunk", type="Edm.String", filterable=False, sortable=False),
                     SearchField(name="page_embedding", type="Collection(Edm.Single)", stored=False, vector_search_dimensions=3072, vector_search_profile_name="hnsw_profile"),
                     SearchField(name="summary", type="Edm.String", filterable=False, sortable=False),
-                    SearchField(name="summary_embedding", type="Collection(Edm.Single)", stored=False, vector_search_dimensions=3072, vector_search_profile_name="hnsw_profile"),
                     SearchField(name="keywords", type="Collection(Edm.String)", filterable=True, sortable=False),
                     SearchField(name="source_url", type="Edm.String", filterable=True, sortable=False),
                     SearchField(name="source_file_name", type="Edm.String", filterable=True, sortable=False),

@@ -20,14 +20,20 @@
 .PARAMETER SearchSku
   AI Search SKU. Default: standard.
 
+.PARAMETER SearchReplicaCount
+  AI Search replica count. Default: 2 (minimum for query HA / read SLA). Increase for higher QPS.
+
+.PARAMETER SearchPartitionCount
+  AI Search partition count. Default: 1. Increase only when index storage approaches the per-partition limit (Standard SKU = 25 GB/partition).
+
 .PARAMETER OpenAiSku
   Azure OpenAI SKU. Default: S0.
 
 .PARAMETER EmbeddingCapacity
-  Embedding model TPM. Default: 551.
+  Embedding model TPM in thousands. Default: 200 (200K TPM).
 
 .PARAMETER GptCapacity
-  GPT model TPM. Default: 500.
+  GPT model TPM in thousands. Default: 200 (200K TPM).
 
 .PARAMETER HostingPlanSku
   Function App hosting plan SKU: FC1, Y1, or EP1. Default: FC1.
@@ -47,9 +53,11 @@ param(
     [Parameter(Mandatory)][string]$Location,
     [string]$ProjectName = 'webcrawler',
     [string]$SearchSku = 'standard',
+    [int]$SearchReplicaCount = 2,
+    [int]$SearchPartitionCount = 1,
     [string]$OpenAiSku = 'S0',
-    [int]$EmbeddingCapacity = 50,
-    [int]$GptCapacity = 50,
+    [int]$EmbeddingCapacity = 200,
+    [int]$GptCapacity = 200,
     [string]$HostingPlanSku = 'FC1',
     [string]$EmbeddingSkuName = 'GlobalStandard',
     [string]$GptSkuName = 'GlobalStandard',
@@ -111,6 +119,8 @@ if ($WhatIf) {
             location=$Location `
             projectName=$ProjectName `
             searchSku=$SearchSku `
+            searchReplicaCount=$SearchReplicaCount `
+            searchPartitionCount=$SearchPartitionCount `
             openAiSku=$OpenAiSku `
             embeddingCapacity=$EmbeddingCapacity `
             gptCapacity=$GptCapacity `
@@ -169,7 +179,7 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
 # Start deployment as a background job so we can poll operations
 $deployJob = Start-Job -ScriptBlock {
-    param($rg, $name, $file, $loc, $proj, $sSku, $oSku, $eCap, $gCap, $hSku, $eSkuN, $gSkuN, $sfx)
+    param($rg, $name, $file, $loc, $proj, $sSku, $sRep, $sPar, $oSku, $eCap, $gCap, $hSku, $eSkuN, $gSkuN, $sfx)
     az deployment group create `
         --resource-group $rg `
         --name $name `
@@ -178,6 +188,8 @@ $deployJob = Start-Job -ScriptBlock {
             location=$loc `
             projectName=$proj `
             searchSku=$sSku `
+            searchReplicaCount=$sRep `
+            searchPartitionCount=$sPar `
             openAiSku=$oSku `
             embeddingCapacity=$eCap `
             gptCapacity=$gCap `
@@ -186,7 +198,7 @@ $deployJob = Start-Job -ScriptBlock {
             gptSkuName=$gSkuN `
             suffix=$sfx `
         --output json
-} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku, $EmbeddingSkuName, $GptSkuName, $Suffix
+} -ArgumentList $ResourceGroup, $deploymentName, $bicepFile, $Location, $ProjectName, $SearchSku, $SearchReplicaCount, $SearchPartitionCount, $OpenAiSku, $EmbeddingCapacity, $GptCapacity, $HostingPlanSku, $EmbeddingSkuName, $GptSkuName, $Suffix
 
 # Poll deployment operations for live per-resource status
 $seen = @{}
@@ -654,6 +666,24 @@ if ($skipEventGrid) {
     } else {
         Write-Host "       + 1 Event Grid subscription created ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
     }
+}
+
+# --- Assign developer / operator RBAC roles (Cosmos + Search) ---
+Write-Host ""
+Write-Host "[X] Assigning RBAC roles to signed-in user..." -ForegroundColor Cyan
+$rolesScript = Join-Path $PSScriptRoot '..\scripts\assign-roles.ps1'
+if (Test-Path $rolesScript) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    & $rolesScript -ResourceGroup $ResourceGroup
+    $rolesExit = $LASTEXITCODE
+    $sw.Stop()
+    if ($rolesExit -ne 0) {
+        Write-Host "       ! Role assignment script returned exit code $rolesExit (continuing)" -ForegroundColor Yellow
+    } else {
+        Write-Host "       + RBAC roles assigned ($($sw.Elapsed.ToString('mm\:ss')))" -ForegroundColor Green
+    }
+} else {
+    Write-Host "       - $rolesScript not found, skipping" -ForegroundColor Yellow
 }
 
 # --- Summary ---

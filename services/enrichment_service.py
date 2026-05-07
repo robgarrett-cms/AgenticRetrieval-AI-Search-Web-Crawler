@@ -26,25 +26,32 @@ _client: AzureOpenAI | None = None
 
 _cb = circuit_breaker("openai-gpt", failure_threshold=5, cooldown_seconds=60)
 
+# Cache tiktoken encoder at module load — used on every enrichment call.
+_ENCODING = tiktoken.get_encoding("cl100k_base")
+
 
 def _get_client() -> AzureOpenAI:
     global _client
     if _client is None:
+        # max_retries=0: tenacity owns retries; SDK's default 2 would compound
+        # our 8-attempt loop into up to 24 actual calls per failure.
+        # timeout=120s: enrichment GPT call can take ~30-60s on large docs.
         _client = AzureOpenAI(
             azure_endpoint=os.environ["AOAI_ENDPOINT"],
             azure_ad_token_provider=_token_provider,
             api_version="2024-06-01",
+            max_retries=0,
+            timeout=120.0,
         )
     return _client
 
 
 def _truncate_by_tokens(content: str, max_tokens: int = 28000) -> str:
     """Truncate content to fit within a token budget using tiktoken."""
-    encoding = tiktoken.get_encoding("cl100k_base")
-    tokens = encoding.encode(content)
+    tokens = _ENCODING.encode(content)
     if len(tokens) <= max_tokens:
         return content
-    return encoding.decode(tokens[:max_tokens])
+    return _ENCODING.decode(tokens[:max_tokens])
 
 
 @_cb
@@ -90,15 +97,17 @@ def enrich_document(content: str) -> DocumentEnrichment:
     entities_locations = entities.get("locations", [])
     entities_regulations = entities.get("regulations", [])
 
-    # Concatenate narrative + propositions for richer summary
+    # Concatenate narrative + propositions for richer summary text.
+    # NOTE: We intentionally do NOT generate a separate summary_embedding any more —
+    # the Knowledge Source only declares text search_fields, and AI Search
+    # vectorizes the user question once and matches against the chunk-level
+    # `page_embedding` field. A document-level summary_embedding was duplicated
+    # across every chunk and added redundant vector-match cost on every query
+    # without contributing recall. Saves one AOAI call per document at index time.
     if propositions:
         combined_summary = summary + "\n\nKey Facts:\n" + "\n".join(propositions)
     else:
         combined_summary = summary
-
-    # Generate embedding for the combined summary
-    summary_embeddings = generate_embeddings([combined_summary])
-    summary_embedding = summary_embeddings[0]
 
     logger.info(
         "Document enriched",
@@ -115,7 +124,6 @@ def enrich_document(content: str) -> DocumentEnrichment:
     return DocumentEnrichment(
         summary=combined_summary,
         keywords=keywords,
-        summary_embedding=summary_embedding,
         propositions=propositions,
         entities_organizations=entities_organizations,
         entities_programs=entities_programs,

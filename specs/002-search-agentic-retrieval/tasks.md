@@ -84,7 +84,7 @@
 
 ### Implementation for User Story 3
 
-- [x] T021 [US3] Create `scripts/query_search.py` — accepts a natural language question as CLI argument, uses `KnowledgeBaseRetrievalClient` to retrieve answer, prints response with citations
+- [x] T021 [US3] Create `scripts/ask.ps1` (originally planned as `scripts/query_search.py`) — PowerShell CLI tool that POSTs a natural language question to `/api/search`, parses the JSON response, and prints `formatted_answer` + the Related Links section. Resolves the deployed function app + key automatically from the resource group. *Renamed during implementation to align with PowerShell-first scripting convention used elsewhere in this repo.*
 
 **Checkpoint**: Full end-to-end validated: URLs → markdown → index → agentic retrieval answers.
 

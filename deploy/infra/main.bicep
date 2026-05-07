@@ -11,6 +11,16 @@ param projectName string = 'webcrawler'
 @description('AI Search SKU')
 param searchSku string = 'standard'
 
+@description('AI Search replica count. Minimum 2 for query HA + read SLA.')
+@minValue(1)
+@maxValue(12)
+param searchReplicaCount int = 2
+
+@description('AI Search partition count.')
+@minValue(1)
+@maxValue(12)
+param searchPartitionCount int = 1
+
 @description('Azure OpenAI SKU')
 param openAiSku string = 'S0'
 
@@ -20,8 +30,8 @@ param embeddingDeploymentName string = 'text-embedding-3-large'
 @description('Embedding model name')
 param embeddingModelName string = 'text-embedding-3-large'
 
-@description('Embedding model TPM capacity')
-param embeddingCapacity int = 50
+@description('Embedding model TPM capacity (in thousands). Default 200 = 200K TPM. Tune via -EmbeddingCapacity; verify regional quota with pre-flight.ps1.')
+param embeddingCapacity int = 200
 
 @description('GPT model deployment name')
 param gptDeploymentName string = 'gpt-4.1'
@@ -29,8 +39,8 @@ param gptDeploymentName string = 'gpt-4.1'
 @description('GPT model name')
 param gptModelName string = 'gpt-4.1'
 
-@description('GPT model TPM capacity')
-param gptCapacity int = 50
+@description('GPT model TPM capacity (in thousands). Default 200 = 200K TPM. Tune via -GptCapacity; verify regional quota with pre-flight.ps1.')
+param gptCapacity int = 200
 
 @description('Cognitive Services account kind: OpenAI or AIServices (AI Foundry)')
 param accountKind string = 'AIServices'
@@ -114,6 +124,8 @@ module search 'modules/search.bicep' = {
     location: location
     searchServiceName: searchServiceName
     sku: searchSku
+    replicaCount: searchReplicaCount
+    partitionCount: searchPartitionCount
   }
 }
 
