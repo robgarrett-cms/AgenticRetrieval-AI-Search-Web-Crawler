@@ -224,20 +224,25 @@ def _format_answer_with_citations(answer: str, references: list[dict]) -> tuple[
         return _ensure_paragraph_breaks(rewritten), []
 
     # Normalize paragraph breaks in the answer body before appending the
-    # Related Links section — LLMs sometimes emit a single "\n" between
-    # paragraphs despite instructions, which renders as a soft break (or a
-    # wall of text) in some markdown clients. Promote prose-line breaks to
-    # blank lines so paragraphs render correctly everywhere.
+    # Related Links section. Some renderers (notably Copilot Studio) collapse
+    # bare "\n\n" to whitespace, producing a wall-of-text. We standardize
+    # paragraph boundaries to "\n\n<br/>\n\n" — markdown clients still see a
+    # blank line and render a real <p> break (the extra <br/> is harmless),
+    # while clients that ignore "\n\n" still get a visible break from <br/>.
     body = _ensure_paragraph_breaks(rewritten)
 
-    # Append the Related Links section. Each link is its own paragraph
-    # (separated by a blank line) so renderers that treat "\n" as a soft
-    # break still display them on separate lines with breathing room.
+    # Append the Related Links section. Links use plain "\n\n" separators
+    # (no <br/>) — Copilot Studio renders the section heading and each link
+    # on its own line via the divider/heading markdown, so the extra <br/>
+    # is unnecessary noise here.
     link_lines = [f"Link {c['index']}: {c['url']}" for c in citations]
     formatted = (
         body
-        + "\n\n---\n\n"
-        + f"### Related Links ({len(citations)})\n\n"
+        + _PARA_BREAK
+        + "---"
+        + "\n\n"
+        + f"### Related Links ({len(citations)})"
+        + "\n\n"
         + "\n\n".join(link_lines)
     )
     return formatted, citations
@@ -250,19 +255,28 @@ _BLOCK_LINE_PATTERN = re.compile(
     r"^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>\s?|\||```|~~~)"
 )
 
+# Paragraph boundary used between prose paragraphs in the formatted answer.
+# - "\n\n"  → real markdown paragraph break for clients like markdown-it
+# - "<br/>" → visible break for clients (e.g., Copilot Studio) that collapse
+#             consecutive newlines to whitespace
+# - "\n\n"  → trailing blank line so the next prose line starts a fresh paragraph
+_PARA_BREAK = "\n\n<br/>\n\n"
+
 
 def _ensure_paragraph_breaks(text: str) -> str:
-    """Promote single ``\\n`` line breaks between prose lines to ``\\n\\n``.
+    """Standardize prose paragraph boundaries to ``\\n\\n<br/>\\n\\n``.
 
-    Many markdown renderers (and the Web Chat ``markdown-it`` config used by
-    the bundled widget, with ``breaks: true``) render a lone ``\\n`` as a
-    soft line break rather than a paragraph boundary. The KB LLM occasionally
-    emits prose with single newlines, producing a wall-of-text appearance.
+    Copilot Studio (and some other Web Chat hosts) collapse ``\\n\\n`` to
+    whitespace, rendering multi-paragraph answers as one wall-of-text block.
+    This pass walks the text line-by-line and, at every boundary between two
+    *prose* paragraphs, emits a standardized boundary that contains both a
+    blank line (so markdown-it / Adaptive Cards still produce a real ``<p>``)
+    and an explicit ``<br/>`` (so renderers that ignore blank lines still
+    show a visible break). Existing single-newline prose runs are also
+    promoted to the same boundary.
 
-    This pass walks the text line-by-line and, between two consecutive
-    non-empty *prose* lines, inserts a blank line. Lines that begin a
-    markdown block (lists, headings, tables, blockquotes, fenced code) are
-    left untouched so their structure is preserved.
+    Lines that begin a markdown block (lists, headings, tables, blockquotes,
+    fenced code) are left untouched so their structure is preserved.
 
     Pure string transformation. Idempotent — running it twice yields the
     same result as running it once.
@@ -276,29 +290,51 @@ def _ensure_paragraph_breaks(text: str) -> str:
 
     out: list[str] = []
     in_fence = False
-    for i, line in enumerate(lines):
-        out.append(line)
+    n = len(lines)
+    i = 0
+    while i < n:
+        line = lines[i]
 
-        # Track fenced code blocks so we never inject blank lines inside one.
+        # Track fenced code blocks so we never inject anything inside one.
         stripped = line.lstrip()
         if stripped.startswith("```") or stripped.startswith("~~~"):
             in_fence = not in_fence
+            out.append(line)
+            i += 1
             continue
         if in_fence:
+            out.append(line)
+            i += 1
             continue
 
-        if i == len(lines) - 1:
-            continue
-        nxt = lines[i + 1]
+        out.append(line)
 
-        # Only act when both the current and next lines are non-empty prose.
-        if not line.strip() or not nxt.strip():
-            continue
-        if _BLOCK_LINE_PATTERN.match(line) or _BLOCK_LINE_PATTERN.match(nxt):
+        # Only inject paragraph boundaries after non-empty prose lines.
+        if not line.strip() or _BLOCK_LINE_PATTERN.match(line):
+            i += 1
             continue
 
-        # Two adjacent prose lines with only a single newline between them —
-        # insert a blank line to force a paragraph break.
+        # Look ahead past any blank lines for the next non-empty line.
+        j = i + 1
+        while j < n and not lines[j].strip():
+            j += 1
+        if j >= n:
+            i += 1
+            continue
+        nxt = lines[j]
+
+        # Don't inject a paragraph break if the next non-empty line starts a
+        # markdown block (list/heading/etc.) — let the block render naturally.
+        if _BLOCK_LINE_PATTERN.match(nxt):
+            i += 1
+            continue
+
+        # Both `line` and `lines[j]` are prose with a paragraph break (zero
+        # or more blank lines) between them. Replace the existing gap with a
+        # standardized boundary: blank, <br/>, blank.
         out.append("")
+        out.append("<br/>")
+        out.append("")
+        i = j  # Resume at the next prose line; existing blanks are skipped.
 
     return "\n".join(out)
