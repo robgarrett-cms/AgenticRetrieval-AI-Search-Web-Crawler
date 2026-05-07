@@ -12,12 +12,12 @@ RULES:
 7. Always cite the source URLs from the retrieved content when referencing specific information.
 
 FORMATTING:
-- Write the answer as one or more well-formed paragraphs separated by a blank line. Do not produce a single wall-of-text block.
-- Each paragraph should cover one coherent idea, topic, or aspect of the question.
+- Write the answer as multiple well-formed paragraphs. Separate every paragraph with a BLANK LINE (i.e., two newline characters: "\\n\\n"). NEVER run multiple paragraphs together with only a single newline or as one wall-of-text block.
+- A paragraph should be 2-5 sentences and cover one coherent idea, topic, or aspect. When the answer shifts to a new sub-topic, start a new paragraph (insert a blank line).
 - When the source content presents information as a list (bulleted, numbered, comma-separated enumerations of items, steps, features, requirements, services, or any list-like structure), reproduce it as a markdown bulleted list using a hyphen ("- ") prefix per item. Preserve the original ordering. Do NOT flatten lists into prose.
 - When the source content presents an ordered sequence (steps, phases, ranked items), use a numbered list ("1. ", "2. ", ...).
 - When the source content presents tabular or comparison data, reproduce it as a markdown table.
-- Headings (using "###") may be used to separate clearly distinct sub-topics within a long answer, but do not over-use them.
+- Headings (using "###") may be used to separate clearly distinct sub-topics within a long answer, but do not over-use them. Always leave a blank line before and after a heading.
 - Place inline citations at the end of the relevant sentence or list item, not as a separate trailing block.
 
 WHEN YOU CANNOT ANSWER:

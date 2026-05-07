@@ -221,14 +221,84 @@ def _format_answer_with_citations(answer: str, references: list[dict]) -> tuple[
     rewritten = _REF_ID_PATTERN.sub(_replace, answer)
 
     if not citations:
-        return rewritten, []
+        return _ensure_paragraph_breaks(rewritten), []
 
-    # Append the Related Links section.
+    # Normalize paragraph breaks in the answer body before appending the
+    # Related Links section — LLMs sometimes emit a single "\n" between
+    # paragraphs despite instructions, which renders as a soft break (or a
+    # wall of text) in some markdown clients. Promote prose-line breaks to
+    # blank lines so paragraphs render correctly everywhere.
+    body = _ensure_paragraph_breaks(rewritten)
+
+    # Append the Related Links section. Each link is its own paragraph
+    # (separated by a blank line) so renderers that treat "\n" as a soft
+    # break still display them on separate lines with breathing room.
     link_lines = [f"Link {c['index']}: {c['url']}" for c in citations]
     formatted = (
-        rewritten
+        body
         + "\n\n---\n\n"
-        + f"### Related Links ({len(citations)})\n"
-        + "\n".join(link_lines)
+        + f"### Related Links ({len(citations)})\n\n"
+        + "\n\n".join(link_lines)
     )
     return formatted, citations
+
+
+# Lines that already act as their own block in markdown — we must NOT insert
+# a blank line *between* a list/heading/table/blockquote/code line and an
+# adjacent line of the same kind, because that would break the block.
+_BLOCK_LINE_PATTERN = re.compile(
+    r"^\s*(?:[-*+]\s|\d+[.)]\s|#{1,6}\s|>\s?|\||```|~~~)"
+)
+
+
+def _ensure_paragraph_breaks(text: str) -> str:
+    """Promote single ``\\n`` line breaks between prose lines to ``\\n\\n``.
+
+    Many markdown renderers (and the Web Chat ``markdown-it`` config used by
+    the bundled widget, with ``breaks: true``) render a lone ``\\n`` as a
+    soft line break rather than a paragraph boundary. The KB LLM occasionally
+    emits prose with single newlines, producing a wall-of-text appearance.
+
+    This pass walks the text line-by-line and, between two consecutive
+    non-empty *prose* lines, inserts a blank line. Lines that begin a
+    markdown block (lists, headings, tables, blockquotes, fenced code) are
+    left untouched so their structure is preserved.
+
+    Pure string transformation. Idempotent — running it twice yields the
+    same result as running it once.
+    """
+    if not text:
+        return text
+
+    # Normalize Windows/Mac line endings so the splitter is consistent.
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = normalized.split("\n")
+
+    out: list[str] = []
+    in_fence = False
+    for i, line in enumerate(lines):
+        out.append(line)
+
+        # Track fenced code blocks so we never inject blank lines inside one.
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+
+        if i == len(lines) - 1:
+            continue
+        nxt = lines[i + 1]
+
+        # Only act when both the current and next lines are non-empty prose.
+        if not line.strip() or not nxt.strip():
+            continue
+        if _BLOCK_LINE_PATTERN.match(line) or _BLOCK_LINE_PATTERN.match(nxt):
+            continue
+
+        # Two adjacent prose lines with only a single newline between them —
+        # insert a blank line to force a paragraph break.
+        out.append("")
+
+    return "\n".join(out)
