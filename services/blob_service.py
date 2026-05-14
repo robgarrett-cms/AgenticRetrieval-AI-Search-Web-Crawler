@@ -69,6 +69,42 @@ def read_blob_metadata(blob_name: str) -> dict[str, str]:
     return metadata
 
 
+def clear_blob_content_hash(blob_name: str) -> None:
+    """Remove ``content_hash`` from a blob's metadata.
+
+    Called when indexing of the blob fails so the next crawl run sees no
+    stored hash, re-fetches the source URL, re-writes the blob, and re-triggers
+    indexing. Without this, a transient failure (e.g. AOAI rate limit) leaves
+    the URL permanently absent from the search index because subsequent crawls
+    skip on hash-match. Other metadata (``source_url``, ``run_id``) is preserved.
+
+    Best-effort: logs and swallows errors so indexing-error reporting is not
+    masked by metadata-update failures.
+    """
+    container_name = os.environ["OUTPUT_CONTAINER_NAME"]
+    blob_service_client = _get_blob_service_client()
+    blob_client = blob_service_client.get_blob_client(
+        container=container_name, blob=blob_name
+    )
+    try:
+        properties = blob_client.get_blob_properties()
+        metadata = dict(properties.metadata or {})
+        if "content_hash" not in metadata:
+            return
+        metadata.pop("content_hash", None)
+        blob_client.set_blob_metadata(metadata=metadata)
+        logger.info(
+            "Cleared blob content_hash to force re-index on next crawl",
+            extra={"blob_name": blob_name, "remaining_metadata_keys": list(metadata.keys())},
+        )
+    except Exception as exc:  # noqa: BLE001
+        # Never let metadata-clear errors mask the underlying indexing failure.
+        logger.warning(
+            "Failed to clear blob content_hash",
+            extra={"blob_name": blob_name, "error": str(exc), "error_type": type(exc).__name__},
+        )
+
+
 def delete_markdown_blob(blob_name: str) -> None:
     """Delete a blob from the output container."""
     container_name = os.environ["OUTPUT_CONTAINER_NAME"]

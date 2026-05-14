@@ -133,10 +133,14 @@ def process_markdown_to_index(content: str, source_file_name: str, run_id: str =
         )
 
     # If either parallel step failed, abort with whatever step_logs we collected.
+    # Report ``failed_count = len(chunks)`` (instead of 0) so the function-app
+    # caller correctly classifies this as a failure rather than "success with
+    # 0 docs indexed" -- which previously caused failed URLs to be marked
+    # ``current_status = indexed`` and skipped on subsequent crawls.
     if enrich_exc is not None:
-        return _build_result(source_file_name, start_time, 0, 0, 0, step_logs)
+        return _build_result(source_file_name, start_time, len(chunks), 0, len(chunks), step_logs)
     if embed_exc is not None:
-        return _build_result(source_file_name, start_time, len(chunks), 0, 0, step_logs)
+        return _build_result(source_file_name, start_time, len(chunks), 0, len(chunks), step_logs)
 
     # Ensure search resources exist (thread-safe, with retry for transient errors)
     _ensure_search_resources_with_retry()

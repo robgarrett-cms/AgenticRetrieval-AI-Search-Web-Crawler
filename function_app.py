@@ -178,8 +178,36 @@ def markdown_to_search_index(myblob: func.InputStream, context: func.Context) ->
 
     if run_id and indexing_result:
         step_logs = indexing_result.step_logs
+
+        # Derive overall status from step_logs, not only failed_count.
+        # Previously: status was "success" whenever failed_count == 0 -- but
+        # an upstream failure (e.g. embedding rate-limit) leaves push unrun,
+        # producing chunk_count > 0, indexed_count = 0, failed_count = 0.
+        # That falsely classified the URL as indexed and excluded it from
+        # future retries via the blob content_hash skip.
+        failed_step = None
+        failed_error: str | None = None
+        for step_name in ("chunking", "enrichment", "embedding", "push"):
+            step = step_logs.get(step_name) or {}
+            if step.get("status") == "failed":
+                failed_step = step_name
+                failed_error = step.get("error")
+                break
+
+        if failed_step is not None:
+            indexing_status = "failed"
+        elif indexing_result.failed_count > 0:
+            indexing_status = "partial"
+        elif indexing_result.total_chunks > 0 and indexing_result.indexed_count == 0:
+            # Defensive: chunks existed but nothing landed in the index and
+            # no step reported a failure -- still treat as failed so we retry.
+            indexing_status = "failed"
+            failed_error = failed_error or "No documents pushed to index"
+        else:
+            indexing_status = "success"
+
         CosmosLogService.log_url_indexed(run_id, source_url or source_file_name, UrlIndexingLog(
-            status="success" if indexing_result.failed_count == 0 else "partial",
+            status=indexing_status,
             started_at=started_at_str,
             completed_at=completed_at_str,
             chunk_count=indexing_result.total_chunks,
@@ -189,6 +217,7 @@ def markdown_to_search_index(myblob: func.InputStream, context: func.Context) ->
             keyword_count=step_logs.get("enrichment", {}).get("keyword_count", 0),
             proposition_count=step_logs.get("enrichment", {}).get("proposition_count", 0),
             processing_time_s=index_time,
+            error=failed_error,
             invocation_id=invocation_id,
             trace_parent=trace_parent,
             enrichment=EnrichmentStepLog(**step_logs["enrichment"]) if "enrichment" in step_logs else None,
@@ -196,15 +225,45 @@ def markdown_to_search_index(myblob: func.InputStream, context: func.Context) ->
             embedding=EmbeddingStepLog(**step_logs["embedding"]) if "embedding" in step_logs else None,
             push=PushStepLog(**step_logs["push"]) if "push" in step_logs else None,
         ))
-        # Atomic counter increments + search metrics on run_summary
-        CosmosLogService.increment_run_counters(
-            run_id,
-            increments={
+
+        # If indexing failed, clear the blob's content_hash so the next crawl
+        # re-fetches and re-attempts indexing. Without this, the blob's hash
+        # would still match on the next run, the URL would be skipped, and the
+        # page would never make it into the search index.
+        if indexing_status == "failed":
+            from services.blob_service import clear_blob_content_hash
+            clear_blob_content_hash(source_file_name)
+            logger.warning(
+                "Indexing failed -- cleared blob content_hash to force retry on next crawl",
+                extra={
+                    "source_file_name": source_file_name,
+                    "source_url": source_url,
+                    "failed_step": failed_step,
+                    "error": failed_error,
+                    "chunk_count": indexing_result.total_chunks,
+                    "indexed_count": indexing_result.indexed_count,
+                },
+            )
+
+        # Atomic counter increments + search metrics on run_summary.
+        # Count failed indexing runs in urls_index_failed (not urls_indexed)
+        # so the run_summary reflects reality.
+        if indexing_status == "failed":
+            counter_increments = {
+                "urls_index_failed": 1,
+                "total_chunks": indexing_result.total_chunks,
+                "total_index_failed_docs": indexing_result.total_chunks,
+            }
+        else:
+            counter_increments = {
                 "urls_indexed": 1,
                 "total_chunks": indexing_result.total_chunks,
                 "total_index_docs": indexing_result.indexed_count,
                 "total_index_failed_docs": indexing_result.failed_count,
-            },
+            }
+        CosmosLogService.increment_run_counters(
+            run_id,
+            increments=counter_increments,
             sets={"search_doc_count": get_search_doc_count()},
         )
     elif run_id and indexing_result is None:
