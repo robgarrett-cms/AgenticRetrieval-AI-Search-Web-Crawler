@@ -123,7 +123,7 @@ class UrlFetchLog(BaseModel):
 class EnrichmentStepLog(BaseModel):
     """Enrichment sub-step timing and outcome."""
 
-    status: str = "success"
+    status: str = "success"  # success | failed | circuit_open
     started_at: str = ""
     completed_at: str = ""
     processing_time_s: float = 0.0
@@ -134,6 +134,9 @@ class EnrichmentStepLog(BaseModel):
     entity_program_count: int = 0
     entity_date_count: int = 0
     error: str | None = None
+    # Populated when status == "circuit_open" (AOAI 429 burst back-off)
+    circuit: str | None = None
+    retry_after_s: float | None = None
 
 
 class ChunkingStepLog(BaseModel):
@@ -151,13 +154,16 @@ class ChunkingStepLog(BaseModel):
 class EmbeddingStepLog(BaseModel):
     """Embedding sub-step timing and outcome."""
 
-    status: str = "success"
+    status: str = "success"  # success | failed | circuit_open
     started_at: str = ""
     completed_at: str = ""
     processing_time_s: float = 0.0
     chunk_count: int = 0
     batch_count: int = 0
     error: str | None = None
+    # Populated when status == "circuit_open" (AOAI 429 burst back-off)
+    circuit: str | None = None
+    retry_after_s: float | None = None
 
 
 class PushStepLog(BaseModel):

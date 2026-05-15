@@ -39,10 +39,15 @@ def _get_search_client() -> SearchClient:
 
 
 def generate_document_id(source_url: str, chunk_index: int) -> str:
-    """Generate a deterministic document ID from source URL and chunk index."""
+    """Generate a deterministic document ID from source URL and chunk index.
+
+    Azure AI Search document keys must not start with ``_``.  Base64url encoding
+    can produce leading underscores, so we prefix with ``d`` (deterministic,
+    safe) to guarantee compliance.
+    """
     raw = f"{source_url}:{chunk_index}"
     hash_bytes = hashlib.sha256(raw.encode()).digest()
-    return base64.urlsafe_b64encode(hash_bytes).decode("ascii")[:44]
+    return "d" + base64.urlsafe_b64encode(hash_bytes).decode("ascii")[:43]
 
 
 def _is_transient_search_error(exc: BaseException) -> bool:

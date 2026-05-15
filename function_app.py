@@ -189,7 +189,10 @@ def markdown_to_search_index(myblob: func.InputStream, context: func.Context) ->
         failed_error: str | None = None
         for step_name in ("chunking", "enrichment", "embedding", "push"):
             step = step_logs.get(step_name) or {}
-            if step.get("status") == "failed":
+            # ``circuit_open`` is a transient AOAI-rate-limit back-off but for
+            # retry semantics it behaves like a failure: we want the blob's
+            # content_hash cleared so the next crawl re-attempts the URL.
+            if step.get("status") in ("failed", "circuit_open"):
                 failed_step = step_name
                 failed_error = step.get("error")
                 break

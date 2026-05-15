@@ -13,6 +13,7 @@ from models.search_models import DocumentEnrichment
 from prompts.enrichment import ENRICHMENT_SYSTEM
 from services.embedding_service import generate_embeddings
 from services.circuit_breaker import circuit_breaker
+from services.rate_limiter import semaphore, token_bucket
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +25,29 @@ _token_provider = get_bearer_token_provider(
 )
 _client: AzureOpenAI | None = None
 
-_cb = circuit_breaker("openai-gpt", failure_threshold=5, cooldown_seconds=60)
+_cb = circuit_breaker(
+    "openai-gpt",
+    failure_threshold=int(os.environ.get("ENRICHMENT_CB_THRESHOLD", "8")),
+    cooldown_seconds=float(os.environ.get("ENRICHMENT_CB_COOLDOWN", "45")),
+)
+
+# ── Admission control (defense-in-depth ahead of the circuit breaker) ──
+# Sized for gpt-4.1 @ 200K TPM in GlobalStandard:
+#   refill = 200_000 / 60 * 0.80 ≈ 2660 tokens/sec
+#   capacity = 10_000  (≈4 s burst headroom for ~28K-token prompts +
+#                       summary output combined)
+# Note: a single enrichment call costs prompt-tokens (truncated to 28000 max)
+# + output-tokens (~1K). We charge prompt-tokens only — a reasonable proxy
+# since output is bounded by max_tokens.
+_aoai_gpt_sem = semaphore(
+    "aoai-gpt-concurrency",
+    value=int(os.environ.get("ENRICHMENT_CONCURRENCY", "4")),
+)
+_aoai_gpt_bucket = token_bucket(
+    "aoai-gpt-tpm",
+    capacity=float(os.environ.get("ENRICHMENT_BUCKET_CAPACITY", "10000")),
+    refill_per_sec=float(os.environ.get("ENRICHMENT_BUCKET_REFILL_PER_SEC", "2660")),
+)
 
 # Cache tiktoken encoder at module load — used on every enrichment call.
 _ENCODING = tiktoken.get_encoding("cl100k_base")
@@ -54,7 +77,6 @@ def _truncate_by_tokens(content: str, max_tokens: int = 28000) -> str:
     return _ENCODING.decode(tokens[:max_tokens])
 
 
-@_cb
 @retry(
     stop=stop_after_attempt(8),
     wait=wait_exponential(multiplier=2, min=4, max=120),
@@ -62,20 +84,30 @@ def _truncate_by_tokens(content: str, max_tokens: int = 28000) -> str:
     before_sleep=lambda rs: logger.warning("Enrichment GPT call retrying (attempt %d): %s", rs.attempt_number, rs.outcome.exception()),
 )
 def enrich_document(content: str) -> DocumentEnrichment:
-    """Generate a summary and extract keywords from markdown content, plus summary embedding."""
+    """Generate a summary and extract keywords from markdown content, plus summary embedding.
+
+    Circuit breaker is entered inside tenacity so each individual 429 / timeout
+    counts toward opening the breaker (rather than only counting a fully-
+    exhausted retry cycle, which would take ~6 minutes to trip).
+    """
     deployment = os.environ["AOAI_GPT_DEPLOYMENT"]
     client = _get_client()
 
     truncated = _truncate_by_tokens(content)
 
-    response = client.chat.completions.create(
-        model=deployment,
-        messages=[
-            {"role": "system", "content": ENRICHMENT_SYSTEM},
-            {"role": "user", "content": truncated},
-        ],
-        temperature=0.0,
-    )
+    # Token-cost estimate for the bucket (input only — output capped by model).
+    cost = len(_ENCODING.encode(truncated))
+    _aoai_gpt_bucket.consume(cost)
+    with _aoai_gpt_sem:
+        with _cb.guard():
+            response = client.chat.completions.create(
+                model=deployment,
+                messages=[
+                    {"role": "system", "content": ENRICHMENT_SYSTEM},
+                    {"role": "user", "content": truncated},
+                ],
+                temperature=0.0,
+            )
 
     raw = (response.choices[0].message.content or "").strip()
     # Strip markdown code fences if present

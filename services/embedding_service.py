@@ -3,11 +3,13 @@ import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 
+import tiktoken
 from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 from openai import APITimeoutError, AzureOpenAI, RateLimitError
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from services.circuit_breaker import circuit_breaker
+from services.rate_limiter import semaphore, token_bucket
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +28,35 @@ _EMBEDDING_BATCH_SIZE = 16
 # circuit breaker still serialize on rate-limit errors.
 _EMBEDDING_PARALLELISM = int(os.environ.get("EMBEDDING_PARALLELISM", "4"))
 
-_cb = circuit_breaker("openai-embedding", failure_threshold=5, cooldown_seconds=60)
+# ── Admission control (defense-in-depth ahead of the circuit breaker) ──
+# Semaphore: hard cap on concurrent in-flight embedding HTTPS calls process-wide.
+# Token bucket: rate limit at AOAI's per-minute TPM quota. Defaults sized for
+#   text-embedding-3-large @ 594K TPM in DataZoneStandard:
+#     refill = 594_000 / 60 * 0.80  ≈ 7920 tokens/sec  (80 % safety margin)
+#     capacity = 15_000              (≈2 s burst headroom for batches up to 16x ~1K)
+_aoai_embed_sem = semaphore(
+    "aoai-embed-concurrency",
+    value=int(os.environ.get("EMBEDDING_CONCURRENCY", "6")),
+)
+_aoai_embed_bucket = token_bucket(
+    "aoai-embed-tpm",
+    capacity=float(os.environ.get("EMBEDDING_BUCKET_CAPACITY", "15000")),
+    refill_per_sec=float(os.environ.get("EMBEDDING_BUCKET_REFILL_PER_SEC", "7920")),
+)
+
+# Tokenizer used to estimate per-batch token cost for the bucket.
+_ENCODING = tiktoken.get_encoding("cl100k_base")
+
+# Circuit breaker thresholds tuned for AOAI 429 bursts:
+# - failure_threshold=8: opens only after sustained 429s (admission control
+#   above should keep us well below this in steady state).
+# - cooldown_seconds=45: faster recovery than the previous 90s so a burst
+#   doesn't lock the breaker for the whole crawl window.
+_cb = circuit_breaker(
+    "openai-embedding",
+    failure_threshold=int(os.environ.get("EMBEDDING_CB_THRESHOLD", "8")),
+    cooldown_seconds=float(os.environ.get("EMBEDDING_CB_COOLDOWN", "45")),
+)
 
 
 def _get_client() -> AzureOpenAI:
@@ -45,7 +75,6 @@ def _get_client() -> AzureOpenAI:
     return _client
 
 
-@_cb
 @retry(
     stop=stop_after_attempt(5),
     wait=wait_exponential(multiplier=1, min=2, max=60),
@@ -53,9 +82,25 @@ def _get_client() -> AzureOpenAI:
     before_sleep=lambda rs: logger.warning("Embedding call retrying (attempt %d)", rs.attempt_number),
 )
 def _embed_batch(texts: list[str], deployment: str) -> list[list[float]]:
-    """Generate embeddings for a single batch (max 16 items)."""
+    """Generate embeddings for a single batch (max 16 items).
+
+    Admission control happens in this order:
+      1. ``_aoai_embed_bucket.consume(token_cost)`` — blocks until our token-
+         budget allows the call (paces TPM).
+      2. ``_aoai_embed_sem`` — caps concurrent in-flight calls.
+      3. ``_cb.guard()`` — fail-fast if the breaker is already OPEN, and
+         record success/failure of the call.
+
+    Tenacity sits outside so an individual 429 retries on its own back-off,
+    but the bucket/semaphore should make 429s rare in steady state.
+    """
     client = _get_client()
-    response = client.embeddings.create(input=texts, model=deployment)
+    # Token-cost estimate for the bucket — cheap (cl100k_base is fast).
+    cost = sum(len(_ENCODING.encode(t)) for t in texts)
+    _aoai_embed_bucket.consume(cost)
+    with _aoai_embed_sem:
+        with _cb.guard():
+            response = client.embeddings.create(input=texts, model=deployment)
     return [item.embedding for item in response.data]
 
 

@@ -10,6 +10,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 from models import IndexingResult
 from services.blob_service import read_blob_metadata
 from services.chunking_service import chunk_markdown
+from services.circuit_breaker import CircuitBreakerOpen
 from services.embedding_service import generate_embeddings
 from services.enrichment_service import enrich_document
 from services.search_indexer import generate_document_id, push_documents
@@ -113,24 +114,53 @@ def process_markdown_to_index(content: str, source_file_name: str, run_id: str =
             "entity_date_count": len(enrichment.entities_dates),
         }
     else:
-        step_logs["enrichment"] = {"status": "failed", "processing_time_s": enrich_time, "error": str(enrich_exc)}
-        logger.error(
-            "Document enrichment failed — aborting indexing",
-            exc_info=enrich_exc,
-            extra={"source_file_name": source_file_name, "error": str(enrich_exc), "error_type": type(enrich_exc).__name__ if enrich_exc else ""},
-        )
+        # Distinguish circuit-breaker-open (transient burst back-off) from a
+        # true error so downstream log analysis can tell "rate-limited burst"
+        # apart from a genuine failure.
+        if isinstance(enrich_exc, CircuitBreakerOpen):
+            step_logs["enrichment"] = {
+                "status": "circuit_open",
+                "processing_time_s": enrich_time,
+                "circuit": enrich_exc.name,
+                "retry_after_s": round(enrich_exc.remaining_seconds, 1),
+                "error": str(enrich_exc),
+            }
+            logger.warning(
+                "Document enrichment skipped — circuit breaker OPEN",
+                extra={"source_file_name": source_file_name, "circuit": enrich_exc.name, "retry_after_s": enrich_exc.remaining_seconds},
+            )
+        else:
+            step_logs["enrichment"] = {"status": "failed", "processing_time_s": enrich_time, "error": str(enrich_exc)}
+            logger.error(
+                "Document enrichment failed — aborting indexing",
+                exc_info=enrich_exc,
+                extra={"source_file_name": source_file_name, "error": str(enrich_exc), "error_type": type(enrich_exc).__name__ if enrich_exc else ""},
+            )
 
     # Record embedding step status
     if embed_exc is None:
         batch_count = (len(chunk_texts) + 15) // 16  # 16 per batch
         step_logs["embedding"] = {"status": "success", "processing_time_s": embed_time, "chunk_count": len(embeddings), "batch_count": batch_count}
     else:
-        step_logs["embedding"] = {"status": "failed", "processing_time_s": embed_time, "error": str(embed_exc)}
-        logger.error(
-            "Embedding generation failed — aborting indexing",
-            exc_info=embed_exc,
-            extra={"source_file_name": source_file_name, "error": str(embed_exc), "error_type": type(embed_exc).__name__},
-        )
+        if isinstance(embed_exc, CircuitBreakerOpen):
+            step_logs["embedding"] = {
+                "status": "circuit_open",
+                "processing_time_s": embed_time,
+                "circuit": embed_exc.name,
+                "retry_after_s": round(embed_exc.remaining_seconds, 1),
+                "error": str(embed_exc),
+            }
+            logger.warning(
+                "Embedding generation skipped — circuit breaker OPEN",
+                extra={"source_file_name": source_file_name, "circuit": embed_exc.name, "retry_after_s": embed_exc.remaining_seconds},
+            )
+        else:
+            step_logs["embedding"] = {"status": "failed", "processing_time_s": embed_time, "error": str(embed_exc)}
+            logger.error(
+                "Embedding generation failed — aborting indexing",
+                exc_info=embed_exc,
+                extra={"source_file_name": source_file_name, "error": str(embed_exc), "error_type": type(embed_exc).__name__},
+            )
 
     # If either parallel step failed, abort with whatever step_logs we collected.
     # Report ``failed_count = len(chunks)`` (instead of 0) so the function-app

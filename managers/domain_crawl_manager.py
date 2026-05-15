@@ -6,6 +6,7 @@ import logging
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 from azure.core.exceptions import AzureError, ResourceNotFoundError
@@ -19,6 +20,7 @@ from services.markdown_converter import url_to_blob_name
 from services.queue_service import enqueue_url_messages
 from services.web_crawler import ContentTooLargeError, NonHtmlContentError, fetch_url
 from services.cosmos_service import CosmosLogService
+from services.log_config import clear_trace_context, set_trace_context
 from models.log_models import CrawlConfigLog, RunSummaryLog
 
 logger = logging.getLogger(__name__)
@@ -302,16 +304,72 @@ def cleanup_stale_blobs(
 
 
 def run_crawl(configs: list[CrawlConfig], invocation_id: str = "", trace_parent: str = "", trigger_type: str = "manual", schedule_expression: str = "") -> dict:
-    """Execute crawl for all configured domains and return aggregated results."""
-    started_at = datetime.now(timezone.utc)
-    results: list[dict] = []
-    run_ids: list[str] = []
+    """Execute crawl for all configured domains and return aggregated results.
 
-    for config in configs:
-        run_id = str(uuid.uuid4())
-        run_ids.append(run_id)
-        domain_result = crawl_domain(config, run_id=run_id, invocation_id=invocation_id, trace_parent=trace_parent, trigger_type=trigger_type, schedule_expression=schedule_expression)
-        results.append(domain_result.model_dump())
+    Domains are crawled in parallel using a thread pool: BFS link discovery is
+    I/O-bound (HTTP fetches + queue enqueues), so threads give meaningful
+    speed-up when ``CRAWL_DOMAINS`` has more than one entry. URL-level
+    processing (fetch, convert, hash, store) and indexing already run with
+    independent concurrency via the queue and Event Grid triggers, so this
+    only affects the discovery phase.
+
+    Worker count is capped at ``CRAWL_MAX_DOMAIN_PARALLELISM`` (default 4) to
+    avoid overwhelming downstream services. A single-domain crawl runs inline
+    so behavior is unchanged when only one domain is configured.
+    """
+    started_at = datetime.now(timezone.utc)
+
+    # Assign a stable run_id per config upfront so ordering of run_ids in the
+    # response matches the input ordering regardless of completion order.
+    run_ids: list[str] = [str(uuid.uuid4()) for _ in configs]
+    results: list[dict | None] = [None] * len(configs)
+
+    def _run_one(idx: int) -> None:
+        # Set per-thread trace context so log records emitted from worker
+        # threads carry this domain's run_id. ``set_trace_context`` uses
+        # ``threading.local`` -- the parent thread's value does not propagate
+        # automatically, so we must set it explicitly here.
+        set_trace_context(run_ids[idx])
+        try:
+            domain_result = crawl_domain(
+                configs[idx],
+                run_id=run_ids[idx],
+                invocation_id=invocation_id,
+                trace_parent=trace_parent,
+                trigger_type=trigger_type,
+                schedule_expression=schedule_expression,
+            )
+            results[idx] = domain_result.model_dump()
+        finally:
+            clear_trace_context()
+
+    if len(configs) <= 1:
+        # Preserve inline behavior for single-domain crawls.
+        for idx in range(len(configs)):
+            _run_one(idx)
+    else:
+        try:
+            max_workers = int(os.environ.get("CRAWL_MAX_DOMAIN_PARALLELISM", "4"))
+        except ValueError:
+            max_workers = 4
+        max_workers = max(1, min(max_workers, len(configs)))
+
+        logger.info(
+            "Running multi-domain crawl in parallel",
+            extra={"domain_count": len(configs), "max_workers": max_workers},
+        )
+
+        with ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="domain-crawl") as pool:
+            futures = {pool.submit(_run_one, idx): idx for idx in range(len(configs))}
+            for fut in as_completed(futures):
+                idx = futures[fut]
+                # Re-raise any worker exception so the caller sees the failure
+                # instead of getting a half-empty results list.
+                fut.result()
+                logger.info(
+                    "Domain crawl worker finished",
+                    extra={"domain": configs[idx].domain, "run_id": run_ids[idx]},
+                )
 
     completed_at = datetime.now(timezone.utc)
 
