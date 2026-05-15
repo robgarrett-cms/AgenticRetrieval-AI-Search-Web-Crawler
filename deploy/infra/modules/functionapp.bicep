@@ -52,13 +52,13 @@ param gptModelName string
 param crawlDomains string = '["https://example.com"]'
 
 @description('Maximum crawl depth')
-param crawlMaxDepth int = 2
+param crawlMaxDepth int = 4
 
 @description('Delay between requests in seconds')
 param crawlDelaySeconds string = '1.0'
 
 @description('Maximum URLs per domain per crawl')
-param crawlMaxUrls int = 300
+param crawlMaxUrls int = 800
 
 @description('Discovery timeout in seconds')
 param crawlDiscoveryTimeoutSeconds int = 300
