@@ -440,6 +440,132 @@ class CosmosLogService:
             return (True, items[0])
         return (False, None)
 
+    # ------------------------------------------------------------------
+    # Read API — run status (polling endpoint)
+    # ------------------------------------------------------------------
+    @classmethod
+    def get_run_status(cls, run_id: str) -> dict | None:
+        """Return a snapshot of the given run's progress for polling clients.
+
+        Combines the ``run_summary`` document with live ``url_status`` counts
+        so callers can determine whether indexing has fully drained. Returns
+        ``None`` if no run with the given id exists.
+
+        Output shape::
+
+            {
+              "run_id": "...",
+              "summary_status": "started" | "completed",
+              "started_at": "...", "completed_at": "...",
+              "urls_indexed": int, "urls_index_failed": int,
+              "total_chunks": int, "search_doc_count": int,
+              "url_status_counts": {"indexed": int, "failed": int,
+                                    "skipped": int, "queued": int,
+                                    "total": int},
+              "terminal_status": "pending" | "success" | "partial" | "failed",
+              "failed_urls": [ {url, error, embedding_status,
+                                enrichment_status} ... up to 50 ]
+            }
+
+        ``terminal_status`` is the polling client's answer:
+        - ``pending`` — ``summary_status != 'completed'`` OR some url_status
+          docs are still in non-terminal state (e.g., ``queued``).
+        - ``failed``  — all URLs terminal AND ``url_status_counts.failed > 0``.
+        - ``success`` — all URLs terminal AND no failures.
+        - ``partial`` — reserved for future use; currently maps to ``failed``.
+        """
+        cls._ensure_initialized()
+        if cls._ingestion_container is None:
+            return None
+
+        # Cosmos partition key for these docs is ``/run_id``; both queries are
+        # single-partition and cheap (~3 RU each).
+        params = [{"name": "@rid", "value": run_id}]
+
+        summary_items = list(
+            cls._ingestion_container.query_items(
+                query=(
+                    "SELECT c.run_id, c.status, c.started_at, c.completed_at, "
+                    "c.urls_indexed, c.urls_index_failed, c.total_chunks, "
+                    "c.search_doc_count, c.urls_enqueued, c.urls_discovered "
+                    "FROM c WHERE c.type='run_summary' AND c.run_id=@rid"
+                ),
+                parameters=params,
+                partition_key=run_id,
+            )
+        )
+        if not summary_items:
+            return None
+        summary = summary_items[0]
+
+        # Per-URL counts grouped by current_status. GROUP BY on a single
+        # partition supports non-VALUE projections.
+        groups = list(
+            cls._ingestion_container.query_items(
+                query=(
+                    "SELECT c.current_status AS s, COUNT(1) AS n "
+                    "FROM c WHERE c.type='url_status' AND c.run_id=@rid "
+                    "GROUP BY c.current_status"
+                ),
+                parameters=params,
+                partition_key=run_id,
+            )
+        )
+        counts = {"indexed": 0, "failed": 0, "skipped": 0, "queued": 0, "total": 0}
+        for g in groups:
+            counts[g.get("s") or "queued"] = g.get("n", 0)
+            counts["total"] += g.get("n", 0)
+
+        # Sample failures so callers can see what broke without paging.
+        failed_urls: list[dict] = []
+        if counts["failed"]:
+            failed_urls = list(
+                cls._ingestion_container.query_items(
+                    query=(
+                        "SELECT TOP 50 c.url, c.indexing.error AS error, "
+                        "c.indexing.embedding.status AS embedding_status, "
+                        "c.indexing.embedding.circuit AS embedding_circuit, "
+                        "c.indexing.enrichment.status AS enrichment_status, "
+                        "c.indexing.enrichment.circuit AS enrichment_circuit "
+                        "FROM c WHERE c.type='url_status' AND c.run_id=@rid "
+                        "AND c.current_status='failed'"
+                    ),
+                    parameters=params,
+                    partition_key=run_id,
+                )
+            )
+
+        # Compute terminal status. A run is terminal only when (a) the crawl
+        # phase finished AND (b) every url_status doc reached a terminal
+        # state (no rows in 'queued'). ``urls_enqueued`` is the expected
+        # number of URLs that should produce a url_status doc; if total <
+        # urls_enqueued, indexing hasn't caught up yet.
+        expected = summary.get("urls_enqueued") or 0
+        crawl_done = summary.get("status") == "completed"
+        url_terminal = counts["queued"] == 0 and counts["total"] >= expected
+        if not crawl_done or not url_terminal:
+            terminal_status = "pending"
+        elif counts["failed"] > 0:
+            terminal_status = "failed"
+        else:
+            terminal_status = "success"
+
+        return {
+            "run_id": run_id,
+            "summary_status": summary.get("status"),
+            "started_at": summary.get("started_at"),
+            "completed_at": summary.get("completed_at"),
+            "urls_indexed": summary.get("urls_indexed", 0),
+            "urls_index_failed": summary.get("urls_index_failed", 0),
+            "total_chunks": summary.get("total_chunks", 0),
+            "search_doc_count": summary.get("search_doc_count", 0),
+            "urls_enqueued": expected,
+            "urls_discovered": summary.get("urls_discovered", 0),
+            "url_status_counts": counts,
+            "terminal_status": terminal_status,
+            "failed_urls": failed_urls,
+        }
+
 
 # ---------------------------------------------------------------------------
 # Helper: set Azure Functions TLS invocation_id on background thread

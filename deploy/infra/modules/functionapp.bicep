@@ -123,7 +123,22 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         version: '3.11'
       }
       scaleAndConcurrency: {
-        maximumInstanceCount: 100
+        // `maximumInstanceCount` caps total instances across ALL scale
+        // groups (HTTP, queue, blob, timer). `alwaysReady` instances are
+        // counted against this total, so the cap must leave headroom for
+        // background triggers — otherwise `ProcessSingleUrl` (queue) and
+        // `MarkdownToSearchIndex` (blob) have nowhere to run.
+        //
+        // Throttling for AOAI is handled elsewhere:
+        //   - `host.json` `extensions.blobs.maxDegreeOfParallelism = 1`
+        //     serializes blob-trigger invocations per process.
+        //   - `EMBEDDING_*` / `ENRICHMENT_*` env vars (token bucket +
+        //     semaphore + circuit breaker) cap AOAI calls per worker.
+        //
+        // 5 instances = 2 HTTP always-ready + up to 3 on-demand for
+        // queue/blob/timer triggers. Raise this and tighten the AOAI
+        // rate-limiter env vars in lockstep if you need more throughput.
+        maximumInstanceCount: 5
         instanceMemoryMB: 2048
         // Always-ready instances for the HTTP scale group.
         // Eliminates cold start on /api/search and /api/ping by keeping
@@ -283,6 +298,57 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         {
           name: 'INGESTION_SCHEDULE'
           value: ingestionSchedule
+        }
+
+        // ── AOAI rate limiting (per worker process) ──
+        // Defaults are tuned for Flex Consumption where the runtime can spin
+        // up multiple worker processes during an EventGrid blob-trigger burst.
+        // Each process gets its own token bucket + semaphore, so the effective
+        // global throughput is N_workers × these values. Sized conservatively
+        // (~5 workers in the worst case) to stay below AOAI's TPM cap.
+        // Raise these only if you have headroom on the AOAI deployment and
+        // confirm worker count via App Insights.
+        {
+          name: 'EMBEDDING_CONCURRENCY'
+          value: '2'
+        }
+        {
+          name: 'EMBEDDING_BUCKET_CAPACITY'
+          value: '8000'
+        }
+        {
+          name: 'EMBEDDING_BUCKET_REFILL_PER_SEC'
+          // ≈ text-embedding-3-large @ 594K TPM / 60s / 5 workers × 0.8 safety
+          value: '1500'
+        }
+        {
+          name: 'EMBEDDING_CB_THRESHOLD'
+          value: '8'
+        }
+        {
+          name: 'EMBEDDING_CB_COOLDOWN'
+          value: '45'
+        }
+        {
+          name: 'ENRICHMENT_CONCURRENCY'
+          value: '2'
+        }
+        {
+          name: 'ENRICHMENT_BUCKET_CAPACITY'
+          value: '5000'
+        }
+        {
+          name: 'ENRICHMENT_BUCKET_REFILL_PER_SEC'
+          // ≈ gpt-4.1 @ 200K TPM / 60s / 5 workers × 0.8 safety
+          value: '500'
+        }
+        {
+          name: 'ENRICHMENT_CB_THRESHOLD'
+          value: '8'
+        }
+        {
+          name: 'ENRICHMENT_CB_COOLDOWN'
+          value: '45'
         }
       ])
     }

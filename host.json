@@ -24,7 +24,7 @@
       "visibilityTimeout": "00:02:00"
     },
     "blobs": {
-      "maxDegreeOfParallelism": 2
+      "maxDegreeOfParallelism": 1
     }
   },
   "extensionBundle": {

@@ -470,6 +470,52 @@ def domain_crawl(req: func.HttpRequest, context: func.Context) -> func.HttpRespo
     )
 
 
+@app.function_name("GetRunStatus")
+@app.route(route="runs/{run_id}", methods=["GET"], auth_level=func.AuthLevel.FUNCTION)
+def get_run_status(req: func.HttpRequest, context: func.Context) -> func.HttpResponse:
+    """HTTP GET /api/runs/{run_id} — return a snapshot of a crawl run.
+
+    Designed for polling clients that triggered ``/api/crawl`` (which returns
+    after the crawl phase but BEFORE asynchronous blob-triggered indexing
+    completes). The response body's ``terminal_status`` field is the polling
+    answer: ``pending`` while indexing is still draining, then ``success`` or
+    ``failed`` once every URL reaches a terminal state.
+
+    Response status codes:
+    - 200 — run found; check the body for ``terminal_status``.
+    - 404 — no run with the given id exists in Cosmos.
+    - 500 — unexpected Cosmos error.
+    """
+    extract_trace_context(context)  # populate Functions TLS for logging
+    run_id = req.route_params.get("run_id", "")
+    if not run_id:
+        return func.HttpResponse(
+            json.dumps({"error": "run_id is required"}),
+            status_code=400,
+            mimetype="application/json",
+        )
+    try:
+        status = CosmosLogService.get_run_status(run_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("GetRunStatus failed", extra={"run_id": run_id, "error": str(exc)}, exc_info=True)
+        return func.HttpResponse(
+            json.dumps({"error": f"Status lookup failed: {exc}"}),
+            status_code=500,
+            mimetype="application/json",
+        )
+    if status is None:
+        return func.HttpResponse(
+            json.dumps({"error": "Run not found", "run_id": run_id}),
+            status_code=404,
+            mimetype="application/json",
+        )
+    return func.HttpResponse(
+        json.dumps(status, default=str),
+        status_code=200,
+        mimetype="application/json",
+    )
+
+
 @app.function_name("WarmUp")
 @app.warm_up_trigger(arg_name="warmupContext")
 def warmup(warmupContext) -> None:  # pragma: no cover - infra hook

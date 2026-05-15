@@ -69,6 +69,7 @@ A **WarmUp** trigger (`@app.warm_up_trigger`) also fires on Flex Consumption / P
 | [Local Development Guide](docs/local-development-and-deployment.md) | Clone, configure, run locally with `func start`, debug in VS Code |
 | [Permissions and Roles](docs/permissions-and-roles.md) | Complete RBAC reference for deployer, managed identity, and developer identities |
 | [Architecture](docs/architecture.md) | Event-driven data flow, layered code design, search index schema |
+| [Troubleshooting & Recrawl](docs/troubleshooting-and-recrawl.md) | Finding failures in Cosmos/App Insights, polling run status via `GET /api/runs/{run_id}`, and re-running crawls for failed URLs |
 
 ## Web Chat Widget
 

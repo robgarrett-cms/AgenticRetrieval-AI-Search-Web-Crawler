@@ -80,6 +80,8 @@ cd C:\Projects\AgenticRetrieval-AI-Search-Web-Crawler\deploy
 
 > **`INGESTION_SCHEDULE`**: After deployment, configure the `INGESTION_SCHEDULE` app setting on the Function App to control the automatic re-crawl cadence. Default is `0 0 */6 * * *` (every 6 hours). Format: 6-field NCRONTAB `{second} {minute} {hour} {day} {month} {day-of-week}`. Update via Azure Portal → Function App → Configuration, or use `az functionapp config appsettings set`.
 
+> **AOAI rate-limit settings**: The deployment also provisions defaults for the per-process token bucket, semaphore, and circuit breaker that protect Azure OpenAI from EventGrid blob-trigger bursts (`EMBEDDING_CONCURRENCY`, `EMBEDDING_BUCKET_*`, `EMBEDDING_CB_*`, and the matching `ENRICHMENT_*` settings). Values are sized for Flex Consumption multi-worker scaling. See [Troubleshooting and Recrawl — Tuning knobs](troubleshooting-and-recrawl.md#5-tuning-knobs-no-redeploy-required-for-env-only-changes) for the full list and when to override them.
+
 ### Dry run (What-If)
 
 Validate the deployment without making changes:
