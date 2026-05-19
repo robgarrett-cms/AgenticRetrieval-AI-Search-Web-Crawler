@@ -41,8 +41,8 @@ if (-not (Get-Module -ListAvailable -Name Az.Accounts)) {
     Write-Error "Az PowerShell module is not installed. Run: Install-Module Az -Scope CurrentUser"
     exit 1
 }
-if (-not (Get-Module -ListAvailable -Name Az.Functions)) {
-    Write-Error "Az.Functions module is not installed. Run: Install-Module Az.Functions -Scope CurrentUser"
+if (-not (Get-Module -ListAvailable -Name Az.Websites)) {
+    Write-Error "Az.Websites module is not installed. Run: Install-Module Az.Websites -Scope CurrentUser"
     exit 1
 }
 
@@ -66,15 +66,42 @@ Write-Host ""
 # Wrap in @() so .Count works reliably in PowerShell 5.1 (single-item results
 # are returned as a scalar, not a one-element array).
 Write-Host "Getting function app key..." -ForegroundColor DarkGray
-$allApps = @(
-    Get-AzFunctionApp -ResourceGroupName $ResourceGroup -ErrorAction Stop -WarningAction SilentlyContinue |
-        Where-Object { $_.Name -like 'func-webcrawler-*' } |
-        Select-Object -ExpandProperty Name |
-        Sort-Object
-)
+try {
+    $allApps = @(
+        Get-AzWebApp -ResourceGroupName $ResourceGroup -ErrorAction Stop -WarningAction SilentlyContinue |
+            Where-Object { $_.Kind -match 'functionapp' -and $_.Name -like 'func-webcrawler-*' } |
+            Select-Object -ExpandProperty Name |
+            Sort-Object
+    )
+} catch {
+    $msg = $_.Exception.Message
+    if ($msg -match 'could not be found|ResourceGroupNotFound|NotFound') {
+        Write-Host ""
+        Write-Error "Resource group '$ResourceGroup' was not found in subscription '$($ctx.Subscription.Name)'."
+        Write-Host ""
+        Write-Host "Check that:" -ForegroundColor Yellow
+        Write-Host "  - The resource group name is spelled correctly." -ForegroundColor Yellow
+        Write-Host "  - You are connected to the correct subscription (Set-AzContext -SubscriptionName '<name>')." -ForegroundColor Yellow
+    } elseif ($msg -match 'AuthorizationFailed|does not have authorization|Forbidden') {
+        Write-Host ""
+        Write-Error "You do not have permission to access resource group '$ResourceGroup'."
+        Write-Host ""
+        Write-Host "You need at least the 'Reader' role on the resource group." -ForegroundColor Yellow
+        Write-Host "  Current account: $($ctx.Account.Id)" -ForegroundColor Gray
+        Write-Host "  Subscription   : $($ctx.Subscription.Name)" -ForegroundColor Gray
+    } else {
+        Write-Host ""
+        Write-Error "Failed to list apps in resource group '$ResourceGroup': $msg"
+    }
+    exit 1
+}
 
 if (-not $allApps) {
     Write-Error "No func-webcrawler-* function app found in resource group '$ResourceGroup'."
+    Write-Host ""
+    Write-Host "Check that:" -ForegroundColor Yellow
+    Write-Host "  - The deployment completed successfully (azd up)." -ForegroundColor Yellow
+    Write-Host "  - You are targeting the correct resource group." -ForegroundColor Yellow
     exit 1
 }
 
